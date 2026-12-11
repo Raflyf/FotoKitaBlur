@@ -1,0 +1,19 @@
+[package]
+name = "foto-kita-blur"
+version = "2.0.0"
+description = "Foto Kita Blur v2"
+authors = ["Foto Kita Blur"]
+edition = "2021"
+
+[lib]
+name = "foto_kita_blur_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rodio = { version = "0.20", features = ["symphonia-mp3"] }

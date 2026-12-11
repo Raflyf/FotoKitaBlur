@@ -1,0 +1,7 @@
+node_modules/
+dist/
+src-tauri/target/
+public/media/*.mp3
+public/wasm/
+*.log
+.DS_Store
