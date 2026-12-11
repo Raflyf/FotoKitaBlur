@@ -3,5 +3,6 @@ dist/
 src-tauri/target/
 public/media/*.mp3
 public/wasm/
+snapgent-extension/
 *.log
 .DS_Store
