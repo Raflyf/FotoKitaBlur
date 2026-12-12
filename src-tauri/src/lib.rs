@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
 
 #[derive(Clone)]
@@ -49,18 +48,14 @@ fn resolve_media(app: &AppHandle, file: &str) -> Result<PathBuf, String> {
   Err(format!("Media file not found: {file}"))
 }
 
-fn decode_segment(path: &PathBuf, start_s: u64, dur_s: u64) -> Result<CachedSegment, String> {
+fn decode_clip(path: &PathBuf) -> Result<CachedSegment, String> {
   let file = File::open(path).map_err(|e| format!("Failed to open audio: {e}"))?;
   let dec = Decoder::new(BufReader::new(file)).map_err(|e| format!("Failed to decode MP3: {e}"))?;
   let channels = dec.channels();
   let sample_rate = dec.sample_rate();
-  let samples: Vec<f32> = dec
-    .skip_duration(Duration::from_secs(start_s))
-    .take_duration(Duration::from_secs(dur_s))
-    .convert_samples::<f32>()
-    .collect();
+  let samples: Vec<f32> = dec.convert_samples::<f32>().collect();
   if samples.is_empty() {
-    return Err("Decoded audio segment is empty".to_string());
+    return Err("Decoded audio clip is empty".to_string());
   }
   Ok(CachedSegment {
     channels,
@@ -78,18 +73,15 @@ fn ensure_output(output: &mut Option<(OutputStream, OutputStreamHandle)>) -> Res
 
 fn start_cached_sink(
   handle: &OutputStreamHandle,
-  cache: &mut HashMap<(PathBuf, u64, u64), CachedSegment>,
+  cache: &mut HashMap<PathBuf, CachedSegment>,
   path: PathBuf,
-  start_s: u64,
-  dur_s: u64,
   volume: f32,
 ) -> Result<Sink, String> {
-  let key = (path.clone(), start_s, dur_s);
-  let seg = if let Some(cached) = cache.get(&key) {
+  let seg = if let Some(cached) = cache.get(&path) {
     cached.clone()
   } else {
-    let decoded = decode_segment(&path, start_s, dur_s)?;
-    cache.insert(key, decoded.clone());
+    let decoded = decode_clip(&path)?;
+    cache.insert(path, decoded.clone());
     decoded
   };
 
@@ -105,7 +97,7 @@ fn spawn_audio_thread() -> Sender<AudioCmd> {
   let (tx, rx) = mpsc::channel::<AudioCmd>();
   thread::spawn(move || {
     let mut output = OutputStream::try_default().ok();
-    let mut cache: HashMap<(PathBuf, u64, u64), CachedSegment> = HashMap::new();
+    let mut cache: HashMap<PathBuf, CachedSegment> = HashMap::new();
     let mut bgm_sink: Option<Sink> = None;
     let mut kicau_sink: Option<Sink> = None;
     let mut volume: f32 = 0.8;
@@ -117,7 +109,7 @@ fn spawn_audio_thread() -> Sender<AudioCmd> {
             s.stop();
           }
           let res = ensure_output(&mut output)
-            .and_then(|handle| start_cached_sink(handle, &mut cache, path, 23, 29, volume))
+            .and_then(|handle| start_cached_sink(handle, &mut cache, path, volume))
             .map(|sink| {
               bgm_sink = Some(sink);
             });
@@ -134,7 +126,7 @@ fn spawn_audio_thread() -> Sender<AudioCmd> {
             continue;
           }
           let res = ensure_output(&mut output)
-            .and_then(|handle| start_cached_sink(handle, &mut cache, path, 133, 13, volume))
+            .and_then(|handle| start_cached_sink(handle, &mut cache, path, volume))
             .map(|sink| {
               kicau_sink = Some(sink);
             });

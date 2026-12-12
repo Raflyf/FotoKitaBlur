@@ -26,16 +26,13 @@ export class AudioBridge {
     if (!isTauriRuntime() && typeof document !== "undefined") {
       this.bgmEl = new Audio("/media/foto-kita-blur.mp3");
       this.bgmEl.preload = "auto";
+      this.bgmEl.loop = true;
       this.bgmEl.volume = this.volume;
-      this.bgmEl.addEventListener("timeupdate", () => {
-        if (this.bgmPlaying && this.bgmEl && this.bgmEl.currentTime >= 52) this.bgmEl.currentTime = 23;
-      });
+
       this.kicauEl = new Audio("/media/kicau-mania.mp3");
       this.kicauEl.preload = "auto";
+      this.kicauEl.loop = true;
       this.kicauEl.volume = this.volume;
-      this.kicauEl.addEventListener("timeupdate", () => {
-        if (this.kicauPlaying && this.kicauEl && this.kicauEl.currentTime >= 146) this.kicauEl.currentTime = 133;
-      });
     }
   }
 
@@ -100,7 +97,7 @@ export class AudioBridge {
     if (!this.bgmEl) return false;
     try {
       this.bgmEl.volume = this.volume;
-      this.bgmEl.currentTime = 23;
+      this.bgmEl.currentTime = 0;
       await this.bgmEl.play();
       this.bgmPlaying = true;
       return true;
@@ -134,7 +131,7 @@ export class AudioBridge {
     }
     if (this.kicauEl) {
       this.kicauEl.volume = this.volume;
-      this.kicauEl.currentTime = 133;
+      this.kicauEl.currentTime = 0;
       void this.kicauEl.play().catch((e) => {
         console.warn("Web kicau blocked:", e);
         this.kicauPlaying = false;

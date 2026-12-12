@@ -82,12 +82,21 @@ Untuk membuat bundle/installer aplikasi desktop:
 npm run tauri:build
 ```
 
-## Catatan Aset Audio
+### 4. Deploy ke Vercel
 
-File MP3 di `public/media/` dikecualikan dari repositori git (`public/media/*.mp3` di `.gitignore`). Jika ingin mengaktifkan fitur musik latar dan efek suara Scuba Cat serta melakukan `tauri:build`, tempatkan file berikut secara lokal:
+Repositori ini siap di-deploy langsung ke Vercel lewat [vercel.json](vercel.json):
 
-- `public/media/foto-kita-blur.mp3` (diputar loop pada detik `0:23` - `0:52`)
-- `public/media/kicau-mania.mp3` (diputar loop pada detik `2:13` - `2:26` saat gestur Scuba Cat aktif)
+- Framework Preset: `Vite`
+- Install Command: `npm install` (menjalankan `sync-wasm.mjs` otomatis)
+- Build Command: `npm run build`
+- Output Directory: `dist`
+
+## Aset Audio
+
+Kedua klip audio sudah dipotong khusus ke segmen loop yang digunakan aplikasi agar ringan dan ikut ter-deploy utuh ke web maupun desktop Tauri:
+
+- `public/media/foto-kita-blur.mp3` (~454 KB, klip loop 29 detik dari segmen `0:23` - `0:52`)
+- `public/media/kicau-mania.mp3` (~204 KB, klip loop 13 detik dari segmen `2:13` - `2:26`)
 
 ## Pengujian dan Verifikasi
 
@@ -135,7 +144,7 @@ src-tauri/
 public/
   cat-scuba.gif             Overlay animasi Scuba Cat
   models/                   Model lokal (gesture_recognizer.task, blaze_face_full_range.tflite, blaze_face_short_range.tflite)
-  media/                    Direktori file audio lokal (MP3 di-gitignore)
+  media/                    Klip audio MP3 ringan (foto-kita-blur.mp3 & kicau-mania.mp3)
   wasm/                     Runtime WASM MediaPipe hasil sync-wasm (di-gitignore)
 tests/
   gestures.test.ts          Unit test Vitest untuk deteksi semua gestur
