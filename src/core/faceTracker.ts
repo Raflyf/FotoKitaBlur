@@ -2,7 +2,7 @@ import type { FaceTrack, RawFaceBox } from "./types";
 
 const FACE_EMA = 0.35;
 const MAX_MATCH_DIST = 0.35;
-const MAX_MISSED_FRAMES = 6;
+const MAX_MISSED_FRAMES = 10;
 
 export class FaceTracker {
   private tracks: FaceTrack[] = [];

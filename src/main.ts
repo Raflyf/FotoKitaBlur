@@ -2,9 +2,12 @@ import "./ui/styles.css";
 import { AudioBridge } from "./core/audio";
 import { FaceTracker } from "./core/faceTracker";
 import { createScubaWaveState, evaluateGestures } from "./core/gestures";
-import { CHEEKY_CROWN_EMOJIS, CHEEKY_EMOJIS, HEART_EMOJIS, ParticleSystem } from "./core/particles";
-import { SceneRenderer } from "./core/renderer";
-import type { CrownMode, FingerStates, GestureFrameResult, HandInput } from "./core/types";
+import { formatHandedness, getColorFilterLabel, getStrings } from "./core/i18n";
+import { CHEEKY_CROWN_EMOJIS, CHEEKY_EMOJIS, HEART_EMOJIS, ParticleSystem, THUMBS_UP_EMOJIS } from "./core/particles";
+import { SceneRenderer, toScreenX } from "./core/renderer";
+import { loadSettings, saveSettings } from "./core/settings";
+import { GestureStabilizer, HandLandmarkSmoother, type StabilizedGestures } from "./core/smoothing";
+import type { BlurMode, ColorFilterMode, FingerStates, GestureFrameResult, HandInput } from "./core/types";
 import { VisionEngine } from "./core/vision";
 
 function el<T extends HTMLElement>(id: string): T {
@@ -13,29 +16,100 @@ function el<T extends HTMLElement>(id: string): T {
   return node as T;
 }
 
+const appShell = el<HTMLDivElement>("app-shell");
 const video = el<HTMLVideoElement>("webcam");
 const canvas = el<HTMLCanvasElement>("output-canvas");
-const btnToggle = el<HTMLButtonElement>("btn-toggle");
-const btnMusic = el<HTMLButtonElement>("btn-music");
-const btnGlossary = el<HTMLButtonElement>("btn-glossary");
-const btnGlossaryClose = el<HTMLButtonElement>("btn-glossary-close");
-const glossaryPanel = el<HTMLDivElement>("glossary-panel");
+const subtitleText = el<HTMLSpanElement>("subtitle-text");
+const btnLang = el<HTMLButtonElement>("btn-lang");
+const btnLangText = el<HTMLSpanElement>("btn-lang-text");
+const btnClean = el<HTMLButtonElement>("btn-clean");
+const btnCleanText = el<HTMLSpanElement>("btn-clean-text");
+const btnExitClean = el<HTMLButtonElement>("btn-exit-clean");
 const statusBadge = el<HTMLDivElement>("status-badge");
 const statusText = el<HTMLSpanElement>("status-text");
 const loadingPlaceholder = el<HTMLDivElement>("loading-placeholder");
 const loadingText = el<HTMLSpanElement>("loading-text");
+const emptyOverlay = el<HTMLDivElement>("empty-overlay");
+const emptyTitle = el<HTMLDivElement>("empty-title");
+const emptySubtitle = el<HTMLParagraphElement>("empty-subtitle");
+const btnEmptyStart = el<HTMLButtonElement>("btn-empty-start");
 const hudStatus = el<HTMLDivElement>("hud-status");
+const hudRuntime = el<HTMLDivElement>("hud-runtime");
 const hudFps = el<HTMLDivElement>("hud-fps");
+const countdownOverlay = el<HTMLDivElement>("countdown-overlay");
+const countdownLabel = el<HTMLDivElement>("countdown-label");
+const countdownNumber = el<HTMLDivElement>("countdown-number");
+const errorBanner = el<HTMLDivElement>("error-banner");
+const errorText = el<HTMLSpanElement>("error-text");
+const btnErrorClose = el<HTMLButtonElement>("btn-error-close");
+const toastBanner = el<HTMLDivElement>("toast-banner");
+const toastText = el<HTMLSpanElement>("toast-text");
 const catVideoEl = el<HTMLImageElement>("cat-video");
+
+const btnToggle = el<HTMLButtonElement>("btn-toggle");
+const btnPanicBlur = el<HTMLButtonElement>("btn-panic-blur");
+const btnPanicText = el<HTMLSpanElement>("btn-panic-text");
+const btnSnapshot = el<HTMLButtonElement>("btn-snapshot");
+const btnSnapshotText = el<HTMLSpanElement>("btn-snapshot-text");
+const btnRecord = el<HTMLButtonElement>("btn-record");
+const btnRecordText = el<HTMLSpanElement>("btn-record-text");
+const btnMusic = el<HTMLButtonElement>("btn-music");
+const btnMusicText = el<HTMLSpanElement>("btn-music-text");
+const shortcutsHint = el<HTMLDivElement>("shortcuts-hint");
+const footerText = el<HTMLElement>("footer-text");
+
+const tabSettings = el<HTMLButtonElement>("tab-settings");
+const tabSettingsText = el<HTMLSpanElement>("tab-settings-text");
+const tabGlossary = el<HTMLButtonElement>("tab-glossary");
+const tabGlossaryText = el<HTMLSpanElement>("tab-glossary-text");
+const panelSettings = el<HTMLDivElement>("panel-settings");
+const panelGlossary = el<HTMLDivElement>("panel-glossary");
+const glossaryTitle = el<HTMLDivElement>("glossary-title");
+const glossarySub = el<HTMLDivElement>("glossary-sub");
+
+const selectCamera = el<HTMLSelectElement>("select-camera");
+const selectQuality = el<HTMLSelectElement>("select-quality");
+const selectBlurMode = el<HTMLSelectElement>("select-blur-mode");
+const selectColorFilter = el<HTMLSelectElement>("select-color-filter");
+const labelCameraSelect = el<HTMLSpanElement>("label-camera-select");
+const labelQuality = el<HTMLSpanElement>("label-quality");
+const labelBlurMode = el<HTMLSpanElement>("label-blur-mode");
+const labelColorFilter = el<HTMLSpanElement>("label-color-filter");
+
 const blurInput = el<HTMLInputElement>("input-blur");
 const blurLabel = el<HTMLSpanElement>("label-blur");
+const blurTitle = el<HTMLLabelElement>("label-blur-title");
 const confInput = el<HTMLInputElement>("input-conf");
 const confLabel = el<HTMLSpanElement>("label-conf");
+const confTitle = el<HTMLLabelElement>("label-conf-title");
+const volumeInput = el<HTMLInputElement>("input-volume");
+const volumeLabel = el<HTMLSpanElement>("label-volume");
+const volumeTitle = el<HTMLLabelElement>("label-volume-title");
+
 const checkSkeleton = el<HTMLInputElement>("check-skeleton");
+const checkMirror = el<HTMLInputElement>("check-mirror");
+const checkAntiPeep = el<HTMLInputElement>("check-anti-peep");
 const checkCrown = el<HTMLInputElement>("check-crown");
 const checkCheeky = el<HTMLInputElement>("check-cheeky");
+const labelSkeleton = el<HTMLLabelElement>("label-skeleton");
+const labelMirror = el<HTMLLabelElement>("label-mirror");
+const labelAntiPeep = el<HTMLLabelElement>("label-anti-peep");
+const labelCrown = el<HTMLLabelElement>("label-crown");
+const labelCheeky = el<HTMLLabelElement>("label-cheeky");
 
-const fingerEls: Record<keyof FingerStates, HTMLElement | null> = {
+const fingerTitle = el<HTMLSpanElement>("finger-title");
+const fingerHandBadge = el<HTMLSpanElement>("finger-hand-badge");
+const fingerSecondary = el<HTMLDivElement>("finger-secondary");
+
+const fingerNameEls: Record<keyof FingerStates, HTMLElement | null> = {
+  thumb: document.querySelector("#finger-thumb .finger-name"),
+  index: document.querySelector("#finger-index .finger-name"),
+  middle: document.querySelector("#finger-middle .finger-name"),
+  ring: document.querySelector("#finger-ring .finger-name"),
+  pinky: document.querySelector("#finger-pinky .finger-name"),
+};
+
+const fingerStatusEls: Record<keyof FingerStates, HTMLElement | null> = {
   thumb: document.querySelector("#finger-thumb .finger-status"),
   index: document.querySelector("#finger-index .finger-status"),
   middle: document.querySelector("#finger-middle .finger-status"),
@@ -43,23 +117,38 @@ const fingerEls: Record<keyof FingerStates, HTMLElement | null> = {
   pinky: document.querySelector("#finger-pinky .finger-status"),
 };
 
-const ICON_MUSIC_PLAY = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg> Musik (0:23 - 0:52)';
-const ICON_MUSIC_STOP = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect></svg> Stop Musik';
+const glossaryCards = new Map<string, HTMLElement>();
+document.querySelectorAll<HTMLElement>(".glossary-card[data-gesture]").forEach((card) => {
+  const key = card.dataset.gesture;
+  if (key) glossaryCards.set(key, card);
+});
 
+const settings = loadSettings();
 const vision = new VisionEngine();
 const faceTracker = new FaceTracker();
+const landmarkSmoother = new HandLandmarkSmoother();
+const gestureStabilizer = new GestureStabilizer();
 const particles = new ParticleSystem();
 const renderer = new SceneRenderer(canvas);
-const audio = new AudioBridge();
+const audio = new AudioBridge((errMsg) => {
+  const s = getStrings(settings.language);
+  showError(`${s.errAudioMissing} (${errMsg})`);
+  btnMusic.className = "btn btn-secondary";
+  btnMusic.setAttribute("aria-pressed", "false");
+  btnMusicText.textContent = s.btnMusicPlay;
+});
 
-const HOLD_FRAMES = 16;
-const SCUBA_HOLD_FRAMES = 30;
 const VISION_MIN_GAP_MS = 45;
 const CROWN_ANGULAR_SPEED = 2.4;
+const FILTER_CYCLE: readonly ColorFilterMode[] = ["normal", "mono", "warm", "cyber"];
 
 let mediaStream: MediaStream | null = null;
+let mediaRecorder: MediaRecorder | null = null;
+let recordedChunks: Blob[] = [];
 let isModelReady = false;
 let isCameraActive = false;
+let isCleanMode = false;
+let manualBlur = false;
 let animFrameId: number | null = null;
 let isDetecting = false;
 let nextDetectTime = 0;
@@ -67,95 +156,459 @@ let lastFrameMs = 0;
 let lastFpsTime = 0;
 let fpsCounter = 0;
 let crownAngle = 0;
-let peaceHoldTimer = 0;
-let scubacatHoldTimer = 0;
+let flashAlpha = 0;
+let countdownTimerId: number | null = null;
+let countdownRemaining = 0;
+let toastTimerId: number | null = null;
 let lastHeartParticleTime = 0;
 let lastCheekyParticleTime = 0;
+let lastThumbsParticleTime = 0;
+
+let lastHudSig = "";
+let lastRuntimeSig = "";
+let lastFingerSig = "";
+let lastGlossarySig = "";
+
 let scubaWaveState = createScubaWaveState();
 let latestHands: HandInput[] = [];
 let latestGestures: GestureFrameResult = {
   peace: false, fingerHeart: false, twoHandHeart: false, middleFinger: false, scubacat: false,
-  heartSpawns: [], cheekySpawns: [],
+  openPalm: false, okSign: false, thumbsUp: false,
+  heartSpawns: [], cheekySpawns: [], thumbsUpSpawns: [],
   fingers: { thumb: false, index: false, middle: false, ring: false, pinky: false },
+  secondaryFingers: null,
+  primaryHandedness: "Unknown",
+  secondaryHandedness: null,
+};
+let latestStable: StabilizedGestures = {
+  peace: false, fingerHeart: false, twoHandHeart: false, middleFinger: false, scubacat: false,
+  openPalm: false, okSign: false, thumbsUp: false,
+  okCycleTriggered: false, openPalmHoldProgress: 0, openPalmTriggered: false,
 };
 
-function updateFingerUI(finger: keyof FingerStates, isUp: boolean): void {
-  const target = fingerEls[finger];
-  if (!target) return;
-  target.className = isUp ? "finger-status up" : "finger-status folded";
-  target.textContent = isUp ? "UP" : "FOLDED";
+function showError(msg: string): void {
+  errorText.textContent = msg;
+  errorBanner.hidden = false;
 }
 
-function updateAllFingersUI(fingers: FingerStates): void {
-  updateFingerUI("thumb", fingers.thumb);
-  updateFingerUI("index", fingers.index);
-  updateFingerUI("middle", fingers.middle);
-  updateFingerUI("ring", fingers.ring);
-  updateFingerUI("pinky", fingers.pinky);
+function hideError(): void {
+  errorBanner.hidden = true;
 }
 
-function resetFingerUI(): void {
-  updateAllFingersUI({ thumb: false, index: false, middle: false, ring: false, pinky: false });
+function showToast(msg: string): void {
+  toastText.textContent = msg;
+  toastBanner.hidden = false;
+  if (toastTimerId !== null) window.clearTimeout(toastTimerId);
+  toastTimerId = window.setTimeout(() => {
+    toastBanner.hidden = true;
+    toastTimerId = null;
+  }, 2400);
 }
 
-function updateHudStatus(isBlurActive: boolean, gestures: GestureFrameResult, isScubaActive: boolean): void {
-  if (isScubaActive) {
-    hudStatus.className = "hud-pill active-cheeky";
-    hudStatus.textContent = "\u{1F431} KICAU SCUBA CAT ACTIVE";
-  } else if (isBlurActive) {
-    hudStatus.className = "hud-pill active-peace";
-    hudStatus.textContent = "\u270C\uFE0F PEACE (BLUR ACTIVE)";
-  } else if (gestures.twoHandHeart) {
-    hudStatus.className = "hud-pill active-heart";
-    hudStatus.textContent = "\u{1FAF6} TWO-HAND HEART";
-  } else if (gestures.fingerHeart) {
-    hudStatus.className = "hud-pill active-heart";
-    hudStatus.textContent = "\u{1FAF0} FINGER HEART";
-  } else if (gestures.middleFinger) {
-    hudStatus.className = "hud-pill active-cheeky";
-    hudStatus.textContent = "\u{1F595} JARI TENGAH";
+function formatStamp(): string {
+  const d = new Date();
+  const p = (n: number): string => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function applySettingsToControls(): void {
+  blurInput.value = String(settings.blurPx);
+  blurLabel.textContent = `${settings.blurPx}px`;
+  confInput.value = String(settings.confidencePct);
+  confLabel.textContent = `${settings.confidencePct}%`;
+  volumeInput.value = String(settings.volumePct);
+  volumeLabel.textContent = `${settings.volumePct}%`;
+  audio.setVolume(settings.volumePct / 100);
+
+  selectQuality.value = settings.captureQuality;
+  selectBlurMode.value = settings.blurMode;
+  selectColorFilter.value = settings.colorFilter;
+
+  checkSkeleton.checked = settings.showSkeleton;
+  checkMirror.checked = settings.mirrorVideo;
+  checkAntiPeep.checked = settings.antiPeep;
+  checkCrown.checked = settings.crownMode === "love";
+  checkCheeky.checked = settings.crownMode === "cheeky";
+}
+
+function applyTranslations(): void {
+  const s = getStrings(settings.language);
+  document.documentElement.lang = settings.language;
+  document.title = s.pageTitle;
+  subtitleText.textContent = s.subtitle;
+  btnLangText.textContent = s.btnLangLabel;
+  btnCleanText.textContent = s.btnCleanMode;
+  btnExitClean.textContent = s.btnExitCleanMode;
+
+  emptyTitle.textContent = s.emptyTitle;
+  emptySubtitle.textContent = s.emptySubtitle;
+  btnEmptyStart.textContent = s.btnStartCamera;
+
+  if (!isModelReady) {
+    statusText.textContent = s.statusLoading;
+    loadingText.textContent = s.loadingModels;
+    btnToggle.textContent = s.btnWait;
+  } else if (isCameraActive) {
+    statusText.textContent = s.statusActive;
+    btnToggle.textContent = s.btnStopCamera;
   } else {
-    hudStatus.className = "hud-pill";
-    hudStatus.textContent = "Memindai Gestur...";
+    statusText.textContent = s.statusReady;
+    btnToggle.textContent = s.btnStartCamera;
+  }
+
+  btnPanicText.textContent = manualBlur ? s.btnPanicBlurOn : s.btnPanicBlurOff;
+  btnSnapshotText.textContent = s.btnSnapshot;
+  btnRecordText.textContent = mediaRecorder && mediaRecorder.state === "recording" ? s.btnRecordStop : s.btnRecordStart;
+  btnMusicText.textContent = audio.isMusicPlaying ? s.btnMusicStop : s.btnMusicPlay;
+  shortcutsHint.textContent = s.shortcutsHint;
+  footerText.textContent = s.footer;
+
+  tabSettingsText.textContent = s.sectionCamera;
+  tabGlossaryText.textContent = s.btnGlossary;
+  labelCameraSelect.textContent = s.labelCameraSelect;
+  labelQuality.textContent = s.labelQuality;
+  labelBlurMode.textContent = s.labelBlurMode;
+  labelColorFilter.textContent = s.labelColorFilter;
+
+  if (selectCamera.options[0] && selectCamera.options[0].value === "") {
+    selectCamera.options[0].textContent = s.cameraDefault;
+  }
+  selectQuality.options[0]!.textContent = s.qualitySd;
+  selectQuality.options[1]!.textContent = s.qualityHd;
+  selectBlurMode.options[0]!.textContent = s.blurModeFull;
+  selectBlurMode.options[1]!.textContent = s.blurModeFace;
+  selectBlurMode.options[2]!.textContent = s.blurModePixelate;
+  selectColorFilter.options[0]!.textContent = s.filterNormal;
+  selectColorFilter.options[1]!.textContent = s.filterMono;
+  selectColorFilter.options[2]!.textContent = s.filterWarm;
+  selectColorFilter.options[3]!.textContent = s.filterCyber;
+
+  blurTitle.textContent = s.labelBlurIntensity;
+  confTitle.textContent = s.labelSensitivity;
+  volumeTitle.textContent = s.labelVolume;
+  labelSkeleton.textContent = s.switchSkeleton;
+  labelMirror.textContent = s.switchMirror;
+  labelAntiPeep.textContent = s.switchAntiPeep;
+  labelCrown.textContent = s.switchCrownLove;
+  labelCheeky.textContent = s.switchCrownCheeky;
+
+  fingerTitle.textContent = s.fingerTitle;
+  for (const key of Object.keys(fingerNameEls) as (keyof FingerStates)[]) {
+    const node = fingerNameEls[key];
+    if (node) node.textContent = s.fingerNames[key];
+  }
+
+  glossaryTitle.textContent = s.glossaryTitle;
+  glossarySub.textContent = s.glossarySub;
+  for (const [key, card] of glossaryCards.entries()) {
+    const entry = s.glossaryItems[key as keyof typeof s.glossaryItems];
+    if (!entry) continue;
+    const nameEl = card.querySelector(".glossary-name");
+    const descEl = card.querySelector(".glossary-desc");
+    const effEl = card.querySelector(".glossary-effect");
+    if (nameEl) nameEl.textContent = entry.name;
+    if (descEl) descEl.textContent = entry.desc;
+    if (effEl) effEl.textContent = entry.effect;
+  }
+
+  countdownLabel.textContent = s.countdownCapture;
+  lastHudSig = "";
+  lastFingerSig = "";
+  lastRuntimeSig = "";
+  if (!isCameraActive) hudStatus.textContent = s.hudInactive;
+  updateFingerDiagnosticsUI();
+}
+
+function updateFingerDiagnosticsUI(): void {
+  const s = getStrings(settings.language);
+  const f = latestGestures.fingers;
+  const sig = `${settings.language}|${latestHands.length}|${latestGestures.primaryHandedness}|${f.thumb}${f.index}${f.middle}${f.ring}${f.pinky}|${latestGestures.secondaryHandedness}|${JSON.stringify(latestGestures.secondaryFingers)}`;
+  if (sig === lastFingerSig) return;
+  lastFingerSig = sig;
+
+  for (const key of ["thumb", "index", "middle", "ring", "pinky"] as const) {
+    const elStatus = fingerStatusEls[key];
+    if (!elStatus) continue;
+    const up = f[key];
+    elStatus.className = up ? "finger-status up" : "finger-status folded";
+    elStatus.textContent = up ? s.fingerUp : s.fingerFolded;
+  }
+
+  if (latestHands.length === 0) {
+    fingerHandBadge.textContent = s.fingerEmpty;
+    fingerSecondary.hidden = true;
+    return;
+  }
+
+  fingerHandBadge.textContent = formatHandedness(latestGestures.primaryHandedness, s, settings.mirrorVideo);
+  if (latestGestures.secondaryFingers && latestGestures.secondaryHandedness) {
+    const sf = latestGestures.secondaryFingers;
+    const upList: string[] = [];
+    if (sf.thumb) upList.push(s.fingerNames.thumb);
+    if (sf.index) upList.push(s.fingerNames.index);
+    if (sf.middle) upList.push(s.fingerNames.middle);
+    if (sf.ring) upList.push(s.fingerNames.ring);
+    if (sf.pinky) upList.push(s.fingerNames.pinky);
+    const label = formatHandedness(latestGestures.secondaryHandedness, s, settings.mirrorVideo);
+    fingerSecondary.textContent = `${label}: ${upList.length > 0 ? upList.join(", ") : s.fingerFolded}`;
+    fingerSecondary.hidden = false;
+  } else {
+    fingerSecondary.hidden = true;
+  }
+}
+
+function updateHudAndGlossary(isBlurActive: boolean, antiPeepActive: boolean, st: StabilizedGestures): void {
+  const s = getStrings(settings.language);
+  let cls = "hud-pill";
+  let text = s.hudScanning;
+
+  if (st.scubacat) {
+    cls = "hud-pill active-cheeky";
+    text = s.hudScubaCat;
+  } else if (antiPeepActive) {
+    cls = "hud-pill active-peace";
+    text = s.hudAntiPeep;
+  } else if (manualBlur) {
+    cls = "hud-pill active-peace";
+    text = s.hudManualBlur;
+  } else if (isBlurActive) {
+    cls = "hud-pill active-peace";
+    text = s.hudPeace;
+  } else if (st.openPalmHoldProgress > 0.05) {
+    cls = "hud-pill active-info";
+    text = `${s.hudOpenPalm} ${Math.round(st.openPalmHoldProgress * 100)}%`;
+  } else if (st.twoHandHeart) {
+    cls = "hud-pill active-heart";
+    text = s.hudTwoHandHeart;
+  } else if (st.fingerHeart) {
+    cls = "hud-pill active-heart";
+    text = s.hudFingerHeart;
+  } else if (st.middleFinger) {
+    cls = "hud-pill active-cheeky";
+    text = s.hudMiddleFinger;
+  } else if (st.okSign) {
+    cls = "hud-pill active-info";
+    text = s.hudOkSign;
+  } else if (st.thumbsUp) {
+    cls = "hud-pill active-info";
+    text = s.hudThumbsUp;
+  }
+
+  const hudSig = `${cls}|${text}`;
+  if (hudSig !== lastHudSig) {
+    lastHudSig = hudSig;
+    hudStatus.className = cls;
+    hudStatus.textContent = text;
+  }
+
+  const faceCount = faceTracker.getTracks().length;
+  const handCount = latestHands.length;
+  const runtimeText = `${vision.delegate} · ${faceCount} ${s.runtimeFaces} · ${handCount} ${s.runtimeHands}`;
+  if (runtimeText !== lastRuntimeSig) {
+    lastRuntimeSig = runtimeText;
+    hudRuntime.textContent = runtimeText;
+    hudRuntime.hidden = false;
+  }
+
+  const glossarySig = `${st.peace}|${st.fingerHeart}|${st.twoHandHeart}|${st.middleFinger}|${st.scubacat}|${st.openPalm}|${st.okSign}|${st.thumbsUp}`;
+  if (glossarySig !== lastGlossarySig) {
+    lastGlossarySig = glossarySig;
+    for (const [key, card] of glossaryCards.entries()) {
+      const active = Boolean(st[key as keyof StabilizedGestures]);
+      card.classList.toggle("is-active", active);
+    }
+  }
+}
+
+async function refreshCameraList(): Promise<void> {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const cams = devices.filter((d) => d.kind === "videoinput");
+    const s = getStrings(settings.language);
+    const current = settings.cameraDeviceId;
+    selectCamera.innerHTML = "";
+    const defOpt = document.createElement("option");
+    defOpt.value = "";
+    defOpt.textContent = s.cameraDefault;
+    selectCamera.appendChild(defOpt);
+    cams.forEach((cam, idx) => {
+      const opt = document.createElement("option");
+      opt.value = cam.deviceId;
+      opt.textContent = cam.label || `Kamera ${idx + 1}`;
+      selectCamera.appendChild(opt);
+    });
+    const exists = cams.some((c) => c.deviceId === current);
+    selectCamera.value = exists ? current : "";
+    if (!exists && current !== "") {
+      settings.cameraDeviceId = "";
+      saveSettings(settings);
+    }
+  } catch {
+    /* enumerateDevices unavailable */
+  }
+}
+
+function captureSnapshot(): void {
+  if (!isCameraActive || canvas.width === 0 || canvas.height === 0) return;
+  flashAlpha = 0.78;
+  const filename = `foto-kita-blur-${formatStamp()}.png`;
+  const s = getStrings(settings.language);
+  if (typeof canvas.toBlob === "function") {
+    canvas.toBlob((blob) => {
+      if (blob) {
+        downloadBlob(blob, filename);
+        showToast(s.toastSnapshotSaved);
+      }
+    }, "image/png");
+  } else {
+    const a = document.createElement("a");
+    a.href = canvas.toDataURL("image/png");
+    a.download = filename;
+    a.click();
+    showToast(s.toastSnapshotSaved);
+  }
+}
+
+function startPhotoCountdown(): void {
+  if (!isCameraActive || countdownTimerId !== null) return;
+  countdownRemaining = 3;
+  countdownNumber.textContent = String(countdownRemaining);
+  countdownOverlay.hidden = false;
+
+  countdownTimerId = window.setInterval(() => {
+    countdownRemaining--;
+    if (countdownRemaining <= 0) {
+      if (countdownTimerId !== null) window.clearInterval(countdownTimerId);
+      countdownTimerId = null;
+      countdownOverlay.hidden = true;
+      captureSnapshot();
+    } else {
+      countdownNumber.textContent = String(countdownRemaining);
+    }
+  }, 850);
+}
+
+function stopPhotoCountdown(): void {
+  if (countdownTimerId !== null) {
+    window.clearInterval(countdownTimerId);
+    countdownTimerId = null;
+  }
+  countdownOverlay.hidden = true;
+}
+
+function stopRecording(): void {
+  if (mediaRecorder && mediaRecorder.state === "recording") {
+    mediaRecorder.stop();
+  }
+  btnRecord.classList.remove("is-active");
+  btnRecord.setAttribute("aria-pressed", "false");
+  btnRecordText.textContent = getStrings(settings.language).btnRecordStart;
+}
+
+function toggleRecording(): void {
+  if (!isCameraActive) return;
+  const s = getStrings(settings.language);
+  if (mediaRecorder && mediaRecorder.state === "recording") {
+    stopRecording();
+    return;
+  }
+  if (typeof MediaRecorder === "undefined" || typeof canvas.captureStream !== "function") {
+    showError(s.errRecorderUnsupported);
+    return;
+  }
+  const mimes = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+  const mimeType = mimes.find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
+  try {
+    const stream = canvas.captureStream(30);
+    recordedChunks = [];
+    mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    mediaRecorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
+    };
+    mediaRecorder.onstop = () => {
+      if (recordedChunks.length > 0) {
+        const blob = new Blob(recordedChunks, { type: mimeType || "video/webm" });
+        downloadBlob(blob, `foto-kita-blur-${formatStamp()}.webm`);
+        showToast(getStrings(settings.language).toastRecordingSaved);
+      }
+      recordedChunks = [];
+      stream.getTracks().forEach((t) => t.stop());
+    };
+    mediaRecorder.start(250);
+    btnRecord.classList.add("is-active");
+    btnRecord.setAttribute("aria-pressed", "true");
+    btnRecordText.textContent = s.btnRecordStop;
+  } catch (err) {
+    showError(`${s.errRecorderUnsupported} (${err instanceof Error ? err.message : String(err)})`);
   }
 }
 
 async function initVisionModels(): Promise<void> {
+  const s = getStrings(settings.language);
   try {
-    const confVal = (Number.parseInt(confInput.value, 10) || 50) / 100;
-    await vision.init(confVal, (msg) => { loadingText.textContent = msg; });
+    await vision.init(settings.confidencePct / 100, (msg) => { loadingText.textContent = msg; });
     isModelReady = true;
-    loadingPlaceholder.style.display = "none";
+    loadingPlaceholder.hidden = true;
+    emptyOverlay.hidden = false;
     statusBadge.className = "status-badge ready";
-    statusText.textContent = "Model Siap";
+    statusText.textContent = s.statusReady;
     btnToggle.disabled = false;
-    btnToggle.textContent = "Nyalakan Kamera";
-    btnToggle.className = "btn btn-flex btn-primary";
+    btnToggle.textContent = s.btnStartCamera;
+    btnToggle.className = "btn btn-primary btn-grow";
+    void refreshCameraList();
   } catch (err) {
     console.error("Gagal memuat model vision:", err);
-    loadingText.textContent = "Gagal memuat model AI lokal.";
-    statusText.textContent = "Error AI";
+    loadingText.textContent = s.statusError;
+    statusText.textContent = s.statusError;
   }
 }
 
 async function startCamera(): Promise<void> {
   if (!isModelReady) return;
+  const s = getStrings(settings.language);
+  hideError();
   audio.unlockWebAudio();
   btnToggle.disabled = true;
-  btnToggle.textContent = "Menghubungkan Kamera...";
+  btnToggle.textContent = s.btnConnecting;
+  btnEmptyStart.disabled = true;
+
   try {
-    let stream: MediaStream | null = null;
-    let lastErr: unknown = null;
+    const deviceConstraint: MediaTrackConstraints | boolean = settings.cameraDeviceId
+      ? { deviceId: { exact: settings.cameraDeviceId } }
+      : {};
+    const targetW = settings.captureQuality === "hd" ? 1280 : 640;
+    const targetH = settings.captureQuality === "hd" ? 720 : 480;
+
     const tiers: MediaStreamConstraints[] = [
-      { video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+      { video: { ...deviceConstraint, width: { ideal: targetW }, height: { ideal: targetH } }, audio: false },
       { video: { width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
       { video: true, audio: false },
     ];
+
+    let stream: MediaStream | null = null;
+    let lastErr: unknown = null;
     for (const c of tiers) {
-      try { stream = await navigator.mediaDevices.getUserMedia(c); if (stream) break; }
-      catch (e) { lastErr = e; }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(c);
+        if (stream) break;
+      } catch (e) {
+        lastErr = e;
+      }
     }
-    if (!stream) throw lastErr instanceof Error ? lastErr : new Error("Tidak dapat mengakses aliran kamera.");
+    if (!stream) throw lastErr instanceof Error ? lastErr : new Error(s.errGenericCam);
+
     mediaStream = stream;
     video.srcObject = stream;
     await new Promise<void>((resolve) => {
@@ -165,60 +618,110 @@ async function startCamera(): Promise<void> {
       window.setTimeout(resolve, 1000);
     });
     await video.play().catch((e) => console.warn("video.play warning:", e));
+
     const vw = video.videoWidth || 640;
     const vh = video.videoHeight || 480;
-    const scale = Math.min(1.0, 640 / vw);
+    const maxCanvasW = settings.captureQuality === "hd" ? 960 : 640;
+    const scale = Math.min(1.0, maxCanvasW / vw);
     renderer.resize(Math.round(vw * scale), Math.round(vh * scale));
+
     isCameraActive = true;
+    emptyOverlay.hidden = true;
     btnToggle.disabled = false;
-    btnToggle.textContent = "Matikan Kamera";
-    btnToggle.className = "btn btn-flex btn-primary btn-active-danger";
+    btnEmptyStart.disabled = false;
+    btnToggle.textContent = s.btnStopCamera;
+    btnToggle.className = "btn btn-primary btn-grow btn-active-danger";
+    btnSnapshot.disabled = false;
+    btnRecord.disabled = false;
     statusBadge.className = "status-badge active";
-    statusText.textContent = "Kamera Aktif";
+    statusText.textContent = s.statusActive;
     hudStatus.className = "hud-pill";
-    hudStatus.textContent = "Memindai Gestur...";
+    hudStatus.textContent = s.hudScanning;
+    lastHudSig = "";
+    lastRuntimeSig = "";
+
+    void refreshCameraList();
+
     const now = performance.now();
-    lastFrameMs = now; lastFpsTime = now; nextDetectTime = 0; fpsCounter = 0;
-    animFrameId = requestAnimationFrame(processNextFrame);
+    lastFrameMs = now;
+    lastFpsTime = now;
+    nextDetectTime = 0;
+    fpsCounter = 0;
+    if (!document.hidden) {
+      animFrameId = requestAnimationFrame(processNextFrame);
+    }
   } catch (err) {
     console.error("Gagal membuka kamera:", err);
     const name = err instanceof Error ? err.name : "";
     const message = err instanceof Error ? err.message : String(err);
-    let userMsg = `Tidak dapat mengakses kamera: ${message || name}`;
-    if (name === "NotReadableError" || name === "TrackStartError") userMsg = "Kamera sedang digunakan aplikasi lain. Tutup aplikasi tersebut lalu coba lagi.";
-    else if (name === "NotAllowedError" || name === "PermissionDeniedError") userMsg = "Izin kamera ditolak. Pastikan izin kamera telah diberikan.";
-    else if (name === "NotFoundError" || name === "DevicesNotFoundError") userMsg = "Perangkat kamera tidak ditemukan. Pastikan webcam terhubung.";
-    window.alert(userMsg);
+    let userMsg = `${s.errGenericCam}: ${message || name}`;
+    if (name === "NotReadableError" || name === "TrackStartError") userMsg = s.errInUse;
+    else if (name === "NotAllowedError" || name === "PermissionDeniedError") userMsg = s.errPermission;
+    else if (name === "NotFoundError" || name === "DevicesNotFoundError") userMsg = s.errNotFound;
+    showError(userMsg);
     btnToggle.disabled = false;
-    btnToggle.textContent = "Nyalakan Kamera";
-    btnToggle.className = "btn btn-flex btn-primary";
+    btnEmptyStart.disabled = false;
+    btnToggle.textContent = s.btnStartCamera;
+    btnToggle.className = "btn btn-primary btn-grow";
   }
 }
 
 function stopCamera(): void {
-  if (animFrameId !== null) { cancelAnimationFrame(animFrameId); animFrameId = null; }
-  if (mediaStream) { mediaStream.getTracks().forEach((t) => t.stop()); mediaStream = null; }
+  const s = getStrings(settings.language);
+  stopRecording();
+  stopPhotoCountdown();
+  if (animFrameId !== null) {
+    cancelAnimationFrame(animFrameId);
+    animFrameId = null;
+  }
+  if (mediaStream) {
+    mediaStream.getTracks().forEach((t) => t.stop());
+    mediaStream = null;
+  }
   video.srcObject = null;
-  isCameraActive = false; isDetecting = false;
+  isCameraActive = false;
+  isDetecting = false;
   latestHands = [];
   latestGestures = {
     peace: false, fingerHeart: false, twoHandHeart: false, middleFinger: false, scubacat: false,
-    heartSpawns: [], cheekySpawns: [],
+    openPalm: false, okSign: false, thumbsUp: false,
+    heartSpawns: [], cheekySpawns: [], thumbsUpSpawns: [],
     fingers: { thumb: false, index: false, middle: false, ring: false, pinky: false },
+    secondaryFingers: null,
+    primaryHandedness: "Unknown",
+    secondaryHandedness: null,
   };
-  faceTracker.reset(); particles.clear();
+  latestStable = {
+    peace: false, fingerHeart: false, twoHandHeart: false, middleFinger: false, scubacat: false,
+    openPalm: false, okSign: false, thumbsUp: false,
+    okCycleTriggered: false, openPalmHoldProgress: 0, openPalmTriggered: false,
+  };
+
+  faceTracker.reset();
+  landmarkSmoother.reset();
+  gestureStabilizer.reset();
+  particles.clear();
   scubaWaveState = createScubaWaveState();
-  peaceHoldTimer = 0; scubacatHoldTimer = 0;
   catVideoEl.style.display = "none";
-  audio.stopKicau(); renderer.clear();
-  btnToggle.textContent = "Nyalakan Kamera";
-  btnToggle.className = "btn btn-flex btn-primary";
+  audio.stopKicau();
+  renderer.clear();
+
+  emptyOverlay.hidden = !isModelReady;
+  btnToggle.textContent = s.btnStartCamera;
+  btnToggle.className = "btn btn-primary btn-grow";
+  btnSnapshot.disabled = true;
+  btnRecord.disabled = true;
   statusBadge.className = "status-badge ready";
-  statusText.textContent = "Kamera Dimatikan";
+  statusText.textContent = s.statusStopped;
   hudStatus.className = "hud-pill";
-  hudStatus.textContent = "Kamera Nonaktif";
+  hudStatus.textContent = s.hudInactive;
+  hudRuntime.hidden = true;
   hudFps.textContent = "FPS: 0";
-  resetFingerUI();
+  lastHudSig = "";
+  lastRuntimeSig = "";
+  lastGlossarySig = "";
+  for (const card of glossaryCards.values()) card.classList.remove("is-active");
+  updateFingerDiagnosticsUI();
 }
 
 function runVisionInference(now: number): void {
@@ -227,98 +730,323 @@ function runVisionInference(now: number): void {
   try {
     const forceFace = faceTracker.getTracks().length === 0;
     const out = vision.detect(video, now, forceFace);
-    latestHands = out.hands;
+    latestHands = landmarkSmoother.smooth(out.hands, now);
     if (out.faces !== null) faceTracker.update(out.faces);
     const ar = (video.videoWidth || 640) / Math.max(1, video.videoHeight || 480);
     const res = evaluateGestures(latestHands, faceTracker.getTracks(), scubaWaveState, ar);
     scubaWaveState = res.nextScubaState;
     latestGestures = res.gestures;
-    updateAllFingersUI(latestGestures.fingers);
-  } catch (err) { console.warn("Detection frame skipped:", err); }
-  finally { isDetecting = false; nextDetectTime = performance.now() + VISION_MIN_GAP_MS; }
+    latestStable = gestureStabilizer.update(res.gestures, now);
+
+    if (latestStable.okCycleTriggered) {
+      const idx = FILTER_CYCLE.indexOf(settings.colorFilter);
+      const next = FILTER_CYCLE[(idx + 1) % FILTER_CYCLE.length]!;
+      settings.colorFilter = next;
+      selectColorFilter.value = next;
+      saveSettings(settings);
+      const s = getStrings(settings.language);
+      showToast(`${s.toastFilterChanged} ${getColorFilterLabel(next, s)}`);
+    }
+
+    if (latestStable.openPalmTriggered) {
+      startPhotoCountdown();
+    }
+
+    updateFingerDiagnosticsUI();
+  } catch (err) {
+    console.warn("Detection frame skipped:", err);
+  } finally {
+    isDetecting = false;
+    nextDetectTime = performance.now() + VISION_MIN_GAP_MS;
+  }
 }
 
 function processNextFrame(now: number): void {
-  if (!isCameraActive) return;
+  if (!isCameraActive || document.hidden) return;
   const dtMs = Math.min(50, Math.max(4, now - lastFrameMs));
   lastFrameMs = now;
   const dtScale = dtMs / 16.6667;
+
   fpsCounter++;
   if (now - lastFpsTime >= 1000) {
     hudFps.textContent = `FPS: ${Math.round((fpsCounter * 1000) / (now - lastFpsTime))}`;
-    fpsCounter = 0; lastFpsTime = now;
+    fpsCounter = 0;
+    lastFpsTime = now;
   }
-  if (video.readyState >= 2 && !isDetecting && now >= nextDetectTime) runVisionInference(now);
-  if (latestGestures.peace) peaceHoldTimer = HOLD_FRAMES;
-  else if (peaceHoldTimer > 0) peaceHoldTimer--;
-  const isBlurActive = peaceHoldTimer > 0;
-  const blurPx = Number.parseInt(blurInput.value, 10) || 25;
+
+  if (video.readyState >= 2 && !isDetecting && now >= nextDetectTime) {
+    runVisionInference(now);
+  }
+
+  const faces = faceTracker.getTracks();
+  const antiPeepActive = settings.antiPeep && faces.length > 1;
+  const isBlurActive = manualBlur || latestStable.peace || antiPeepActive;
+
   const w = canvas.width, h = canvas.height;
   if (latestGestures.heartSpawns.length > 0) {
     if (now - lastHeartParticleTime >= 120) {
       lastHeartParticleTime = now;
       for (const pt of latestGestures.heartSpawns) {
-        if (particles.count < 20) particles.spawn((1.0 - pt.x) * w, pt.y * h, HEART_EMOJIS);
+        if (particles.count < 22) particles.spawn(toScreenX(pt.x, w, settings.mirrorVideo), pt.y * h, HEART_EMOJIS);
       }
     }
     latestGestures.heartSpawns = [];
   }
+
   if (latestGestures.cheekySpawns.length > 0) {
     if (now - lastCheekyParticleTime >= 120) {
       lastCheekyParticleTime = now;
       for (const pt of latestGestures.cheekySpawns) {
-        if (particles.count < 20) particles.spawn((1.0 - pt.x) * w, pt.y * h, CHEEKY_EMOJIS);
+        if (particles.count < 22) particles.spawn(toScreenX(pt.x, w, settings.mirrorVideo), pt.y * h, CHEEKY_EMOJIS);
       }
     }
     latestGestures.cheekySpawns = [];
   }
-  const crownMode: CrownMode = checkCheeky.checked ? "cheeky" : checkCrown.checked ? "love" : "none";
-  const faces = faceTracker.getTracks();
-  if (crownMode !== "none" && faces.length > 0) {
+
+  if (latestGestures.thumbsUpSpawns.length > 0) {
+    if (now - lastThumbsParticleTime >= 150) {
+      lastThumbsParticleTime = now;
+      for (const pt of latestGestures.thumbsUpSpawns) {
+        if (particles.count < 22) particles.spawn(toScreenX(pt.x, w, settings.mirrorVideo), pt.y * h, THUMBS_UP_EMOJIS);
+      }
+    }
+    latestGestures.thumbsUpSpawns = [];
+  }
+
+  if (settings.crownMode !== "none" && faces.length > 0) {
     crownAngle += CROWN_ANGULAR_SPEED * (dtMs / 1000);
-    if (Math.random() < 0.04 && particles.count < 15) {
-      particles.spawn(Math.random() * w, Math.random() * h * 0.7, crownMode === "cheeky" ? CHEEKY_CROWN_EMOJIS : HEART_EMOJIS);
+    if (Math.random() < 0.04 && particles.count < 16) {
+      particles.spawn(
+        Math.random() * w,
+        Math.random() * h * 0.7,
+        settings.crownMode === "cheeky" ? CHEEKY_CROWN_EMOJIS : HEART_EMOJIS
+      );
     }
   }
+
+  if (flashAlpha > 0) flashAlpha = Math.max(0, flashAlpha - 0.07 * dtScale);
+
   renderer.render(video, latestHands, faces, particles, {
-    blurActive: isBlurActive, blurPx, showSkeleton: checkSkeleton.checked, crownMode, crownAngle, dtScale,
+    blurActive: isBlurActive,
+    blurPx: settings.blurPx,
+    blurMode: settings.blurMode,
+    colorFilter: settings.colorFilter,
+    mirror: settings.mirrorVideo,
+    showSkeleton: settings.showSkeleton,
+    crownMode: settings.crownMode,
+    crownAngle,
+    dtScale,
+    flashAlpha,
   });
-  if (latestGestures.scubacat) scubacatHoldTimer = SCUBA_HOLD_FRAMES;
-  else if (scubacatHoldTimer > 0) scubacatHoldTimer--;
-  const isScubaActive = scubacatHoldTimer > 0;
-  if (isScubaActive) {
+
+  if (latestStable.scubacat) {
     if (catVideoEl.style.display !== "block") catVideoEl.style.display = "block";
     audio.playKicau();
   } else {
     if (catVideoEl.style.display !== "none") catVideoEl.style.display = "none";
     audio.stopKicau();
   }
-  updateHudStatus(isBlurActive, latestGestures, isScubaActive);
+
+  updateHudAndGlossary(isBlurActive, antiPeepActive, latestStable);
   animFrameId = requestAnimationFrame(processNextFrame);
 }
 
+function setSidebarTab(tab: "settings" | "glossary"): void {
+  const showSettings = tab === "settings";
+  tabSettings.classList.toggle("is-active", showSettings);
+  tabSettings.setAttribute("aria-selected", String(showSettings));
+  tabGlossary.classList.toggle("is-active", !showSettings);
+  tabGlossary.setAttribute("aria-selected", String(!showSettings));
+  panelSettings.hidden = !showSettings;
+  panelGlossary.hidden = showSettings;
+}
+
+function setCleanMode(active: boolean): void {
+  isCleanMode = active;
+  appShell.classList.toggle("is-clean", active);
+  btnClean.setAttribute("aria-pressed", String(active));
+  btnExitClean.hidden = !active;
+}
+
+function toggleManualBlur(): void {
+  manualBlur = !manualBlur;
+  btnPanicBlur.classList.toggle("is-blur-on", manualBlur);
+  btnPanicBlur.setAttribute("aria-pressed", String(manualBlur));
+  const s = getStrings(settings.language);
+  btnPanicText.textContent = manualBlur ? s.btnPanicBlurOn : s.btnPanicBlurOff;
+}
+
+async function restartActiveCameraIfNeeded(): Promise<void> {
+  if (!isCameraActive) return;
+  stopCamera();
+  await startCamera();
+}
+
+// Event Listeners
 btnToggle.addEventListener("click", () => { if (isCameraActive) stopCamera(); else void startCamera(); });
-blurInput.addEventListener("input", () => {
-  const v = Number.parseInt(blurInput.value, 10) || 25;
-  blurLabel.textContent = `${v}px`;
-  if (peaceHoldTimer > 0) renderer.setBlurFilter(true, v);
+btnEmptyStart.addEventListener("click", () => { void startCamera(); });
+btnErrorClose.addEventListener("click", hideError);
+btnPanicBlur.addEventListener("click", toggleManualBlur);
+btnSnapshot.addEventListener("click", captureSnapshot);
+btnRecord.addEventListener("click", toggleRecording);
+
+btnClean.addEventListener("click", () => setCleanMode(!isCleanMode));
+btnExitClean.addEventListener("click", () => setCleanMode(false));
+
+btnLang.addEventListener("click", () => {
+  settings.language = settings.language === "id" ? "en" : "id";
+  saveSettings(settings);
+  applyTranslations();
 });
-confInput.addEventListener("input", () => { confLabel.textContent = `${confInput.value}%`; });
-confInput.addEventListener("change", () => { if (vision.isReady) void vision.setConfidence((Number.parseInt(confInput.value, 10) || 50) / 100); });
-checkCrown.addEventListener("change", () => { if (checkCrown.checked) checkCheeky.checked = false; });
-checkCheeky.addEventListener("change", () => { if (checkCheeky.checked) checkCrown.checked = false; });
-btnMusic.addEventListener("click", async () => {
+
+tabSettings.addEventListener("click", () => setSidebarTab("settings"));
+tabGlossary.addEventListener("click", () => setSidebarTab("glossary"));
+
+selectCamera.addEventListener("change", () => {
+  settings.cameraDeviceId = selectCamera.value;
+  saveSettings(settings);
+  void restartActiveCameraIfNeeded();
+});
+
+selectQuality.addEventListener("change", () => {
+  settings.captureQuality = selectQuality.value === "hd" ? "hd" : "sd";
+  saveSettings(settings);
+  void restartActiveCameraIfNeeded();
+});
+
+selectBlurMode.addEventListener("change", () => {
+  const val = selectBlurMode.value as BlurMode;
+  settings.blurMode = val === "face" || val === "pixelate" ? val : "full";
+  saveSettings(settings);
+});
+
+selectColorFilter.addEventListener("change", () => {
+  settings.colorFilter = selectColorFilter.value as ColorFilterMode;
+  saveSettings(settings);
+});
+
+blurInput.addEventListener("input", () => {
+  settings.blurPx = Number.parseInt(blurInput.value, 10) || 25;
+  blurLabel.textContent = `${settings.blurPx}px`;
+  saveSettings(settings);
+});
+
+confInput.addEventListener("input", () => {
+  settings.confidencePct = Number.parseInt(confInput.value, 10) || 50;
+  confLabel.textContent = `${settings.confidencePct}%`;
+});
+
+confInput.addEventListener("change", () => {
+  settings.confidencePct = Number.parseInt(confInput.value, 10) || 50;
+  saveSettings(settings);
+  if (vision.isReady) void vision.setConfidence(settings.confidencePct / 100);
+});
+
+volumeInput.addEventListener("input", () => {
+  settings.volumePct = Number.parseInt(volumeInput.value, 10) || 0;
+  volumeLabel.textContent = `${settings.volumePct}%`;
+  audio.setVolume(settings.volumePct / 100);
+  saveSettings(settings);
+});
+
+checkSkeleton.addEventListener("change", () => {
+  settings.showSkeleton = checkSkeleton.checked;
+  saveSettings(settings);
+});
+
+checkMirror.addEventListener("change", () => {
+  settings.mirrorVideo = checkMirror.checked;
+  saveSettings(settings);
+  lastFingerSig = "";
+  updateFingerDiagnosticsUI();
+});
+
+checkAntiPeep.addEventListener("change", () => {
+  settings.antiPeep = checkAntiPeep.checked;
+  saveSettings(settings);
+});
+
+checkCrown.addEventListener("change", () => {
+  if (checkCrown.checked) checkCheeky.checked = false;
+  settings.crownMode = checkCrown.checked ? "love" : checkCheeky.checked ? "cheeky" : "none";
+  saveSettings(settings);
+});
+
+checkCheeky.addEventListener("change", () => {
+  if (checkCheeky.checked) checkCrown.checked = false;
+  settings.crownMode = checkCheeky.checked ? "cheeky" : checkCrown.checked ? "love" : "none";
+  saveSettings(settings);
+});
+
+async function handleMusicToggle(): Promise<void> {
   audio.unlockWebAudio();
   const playing = await audio.toggleMusic();
-  btnMusic.className = playing ? "btn btn-flex btn-secondary btn-music-playing" : "btn btn-flex btn-secondary";
-  btnMusic.innerHTML = playing ? ICON_MUSIC_STOP : ICON_MUSIC_PLAY;
+  const s = getStrings(settings.language);
+  btnMusic.className = playing ? "btn btn-secondary btn-music-playing" : "btn btn-secondary";
+  btnMusic.setAttribute("aria-pressed", String(playing));
+  btnMusicText.textContent = playing ? s.btnMusicStop : s.btnMusicPlay;
+}
+
+btnMusic.addEventListener("click", () => { void handleMusicToggle(); });
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    if (animFrameId !== null) {
+      cancelAnimationFrame(animFrameId);
+      animFrameId = null;
+    }
+  } else if (isCameraActive && animFrameId === null) {
+    lastFrameMs = performance.now();
+    lastFpsTime = lastFrameMs;
+    fpsCounter = 0;
+    animFrameId = requestAnimationFrame(processNextFrame);
+  }
 });
-btnGlossary.addEventListener("click", () => {
-  const isHidden = glossaryPanel.hasAttribute("hidden");
-  if (isHidden) { glossaryPanel.removeAttribute("hidden"); btnGlossary.setAttribute("aria-expanded", "true"); }
-  else { glossaryPanel.setAttribute("hidden", ""); btnGlossary.setAttribute("aria-expanded", "false"); }
+
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const target = e.target as HTMLElement | null;
+  const tag = target?.tagName;
+  if (e.key === "Escape") {
+    if (isCleanMode) setCleanMode(false);
+    else if (!panelGlossary.hidden) setSidebarTab("settings");
+    return;
+  }
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+  const key = e.key.toLowerCase();
+  if (e.code === "Space") {
+    if (tag === "BUTTON") return;
+    e.preventDefault();
+    if (isModelReady) {
+      if (isCameraActive) stopCamera();
+      else void startCamera();
+    }
+  } else if (key === "b") {
+    toggleManualBlur();
+  } else if (key === "s") {
+    captureSnapshot();
+  } else if (key === "r") {
+    toggleRecording();
+  } else if (key === "m") {
+    void handleMusicToggle();
+  } else if (key === "k") {
+    setSidebarTab(panelGlossary.hidden ? "glossary" : "settings");
+  } else if (key === "f") {
+    setCleanMode(!isCleanMode);
+  }
 });
-btnGlossaryClose.addEventListener("click", () => { glossaryPanel.setAttribute("hidden", ""); btnGlossary.setAttribute("aria-expanded", "false"); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !glossaryPanel.hasAttribute("hidden")) { glossaryPanel.setAttribute("hidden", ""); btnGlossary.setAttribute("aria-expanded", "false"); } });
-window.addEventListener("beforeunload", () => { stopCamera(); vision.dispose(); audio.dispose(); });
+
+navigator.mediaDevices?.addEventListener?.("devicechange", () => {
+  void refreshCameraList();
+});
+
+window.addEventListener("beforeunload", () => {
+  stopCamera();
+  vision.dispose();
+  audio.dispose();
+});
+
+applySettingsToControls();
+applyTranslations();
 void initVisionModels();

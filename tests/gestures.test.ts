@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { createScubaWaveState, evaluateGestures, isFingerHeart, isMiddleFinger, isPeace, isTwoHandHeart, updateScubaWaving } from "../src/core/gestures";
+import {
+  createScubaWaveState,
+  evaluateGestures,
+  isFingerHeart,
+  isHandAtFace,
+  isMiddleFinger,
+  isOkSign,
+  isOpenPalm,
+  isPeace,
+  isThumbsUp,
+  isTwoHandHeart,
+  updateScubaWaving,
+} from "../src/core/gestures";
 import type { HandInput, Landmark2D } from "../src/core/types";
 
 function makeBaseHand(): Landmark2D[] {
@@ -14,35 +26,62 @@ function makeBaseHand(): Landmark2D[] {
 }
 
 describe("gestures", () => {
-  it("detects peace sign cleanly", () => {
+  it("detects peace sign cleanly including tight V and relaxed thumb", () => {
     const lm = makeBaseHand();
-    lm[6] = { x: 0.43, y: 0.52 }; lm[7] = { x: 0.41, y: 0.44 }; lm[8] = { x: 0.39, y: 0.36 };
-    lm[10] = { x: 0.52, y: 0.50 }; lm[11] = { x: 0.54, y: 0.42 }; lm[12] = { x: 0.56, y: 0.34 };
+    lm[6] = { x: 0.44, y: 0.52 }; lm[7] = { x: 0.43, y: 0.44 }; lm[8] = { x: 0.42, y: 0.36 };
+    lm[10] = { x: 0.48, y: 0.50 }; lm[11] = { x: 0.46, y: 0.42 }; lm[12] = { x: 0.45, y: 0.35 };
+    // Tight V (~0.031 < 0.18*0.2 = 0.036, but > 0.10*0.2 = 0.020) and relaxed thumb
+    lm[3] = { x: 0.41, y: 0.57 }; lm[4] = { x: 0.40, y: 0.50 };
     const hand: HandInput = { landmarks: lm };
     expect(isPeace(hand, 1)).toBe(true);
     expect(isMiddleFinger(hand, 1)).toBe(false);
   });
 
-  it("detects middle finger and blocks peace", () => {
-    const lm = makeBaseHand();
-    lm[10] = { x: 0.50, y: 0.50 }; lm[11] = { x: 0.50, y: 0.42 }; lm[12] = { x: 0.50, y: 0.34 };
-    const hand: HandInput = { landmarks: lm };
-    expect(isMiddleFinger(hand, 1)).toBe(true);
-    expect(isPeace(hand, 1)).toBe(false);
+  it("detects middle finger and blocks peace only on that hand", () => {
+    const mid = makeBaseHand();
+    mid[10] = { x: 0.50, y: 0.50 }; mid[11] = { x: 0.50, y: 0.42 }; mid[12] = { x: 0.50, y: 0.34 };
+    const peace = makeBaseHand();
+    peace[6] = { x: 0.43, y: 0.52 }; peace[7] = { x: 0.41, y: 0.44 }; peace[8] = { x: 0.39, y: 0.36 };
+    peace[10] = { x: 0.52, y: 0.50 }; peace[11] = { x: 0.54, y: 0.42 }; peace[12] = { x: 0.56, y: 0.34 };
+
+    expect(isMiddleFinger({ landmarks: mid }, 1)).toBe(true);
+    expect(isPeace({ landmarks: mid }, 1)).toBe(false);
+
+    // Two hands: middle finger on Left + peace on Right must keep peace active
+    const { gestures } = evaluateGestures(
+      [
+        { landmarks: mid, handedness: "Left" },
+        { landmarks: peace, handedness: "Right" },
+      ],
+      [],
+      createScubaWaveState(),
+      1
+    );
+    expect(gestures.middleFinger).toBe(true);
+    expect(gestures.peace).toBe(true);
+    expect(gestures.primaryHandedness).toBe("Right");
+    expect(gestures.secondaryHandedness).toBe("Left");
   });
 
-  it("detects Korean finger heart", () => {
+  it("detects Korean finger heart and side-angled pinched finger heart", () => {
     const lm = makeBaseHand();
     lm[6] = { x: 0.45, y: 0.54 }; lm[7] = { x: 0.47, y: 0.49 }; lm[8] = { x: 0.51, y: 0.45 };
     lm[3] = { x: 0.50, y: 0.55 }; lm[4] = { x: 0.45, y: 0.46 };
     expect(isFingerHeart({ landmarks: lm }, 1)).toBe(true);
-  });
 
-  it("detects pinched Korean finger heart without strict segment crossing", () => {
-    const lm = makeBaseHand();
-    lm[6] = { x: 0.45, y: 0.54 }; lm[7] = { x: 0.46, y: 0.49 }; lm[8] = { x: 0.47, y: 0.46 };
-    lm[3] = { x: 0.43, y: 0.54 }; lm[4] = { x: 0.45, y: 0.47 };
-    expect(isFingerHeart({ landmarks: lm }, 1)).toBe(true);
+    // Side-angled pinched heart where middle finger is foreshortened/partially occluded
+    const side = makeBaseHand();
+    side[6] = { x: 0.45, y: 0.54 }; side[7] = { x: 0.46, y: 0.49 }; side[8] = { x: 0.47, y: 0.47 };
+    side[3] = { x: 0.43, y: 0.54 }; side[4] = { x: 0.45, y: 0.48 };
+    side[10] = { x: 0.50, y: 0.54 }; side[11] = { x: 0.49, y: 0.53 }; side[12] = { x: 0.48, y: 0.51 };
+    expect(isFingerHeart({ landmarks: side }, 1)).toBe(true);
+
+    // Reject if middle finger is clearly extended straight above the pinched loop
+    const tallMiddle = makeBaseHand();
+    tallMiddle[6] = { x: 0.45, y: 0.54 }; tallMiddle[7] = { x: 0.46, y: 0.49 }; tallMiddle[8] = { x: 0.47, y: 0.47 };
+    tallMiddle[3] = { x: 0.43, y: 0.54 }; tallMiddle[4] = { x: 0.45, y: 0.48 };
+    tallMiddle[10] = { x: 0.50, y: 0.50 }; tallMiddle[11] = { x: 0.50, y: 0.42 }; tallMiddle[12] = { x: 0.50, y: 0.34 };
+    expect(isFingerHeart({ landmarks: tallMiddle }, 1)).toBe(false);
   });
 
   it("rejects closed fist and pointing index as finger heart", () => {
@@ -53,24 +92,73 @@ describe("gestures", () => {
     expect(isFingerHeart({ landmarks: point }, 1)).toBe(false);
   });
 
-  it("detects two-hand heart", () => {
+  it("detects two-hand heart and rejects flat prayer hands", () => {
     const h1 = makeBaseHand();
     const h2 = makeBaseHand();
-    h1[0] = { x: 0.30, y: 0.70 }; h1[9] = { x: 0.35, y: 0.55 }; h1[8] = { x: 0.49, y: 0.45 }; h1[4] = { x: 0.49, y: 0.58 };
-    h2[0] = { x: 0.70, y: 0.70 }; h2[9] = { x: 0.65, y: 0.55 }; h2[8] = { x: 0.51, y: 0.45 }; h2[4] = { x: 0.51, y: 0.58 };
+    h1[0] = { x: 0.30, y: 0.70 }; h1[9] = { x: 0.35, y: 0.55 }; h1[5] = { x: 0.37, y: 0.52 }; h1[8] = { x: 0.49, y: 0.45 }; h1[4] = { x: 0.49, y: 0.58 };
+    h2[0] = { x: 0.70, y: 0.70 }; h2[9] = { x: 0.65, y: 0.55 }; h2[5] = { x: 0.63, y: 0.52 }; h2[8] = { x: 0.51, y: 0.45 }; h2[4] = { x: 0.51, y: 0.58 };
     const pt = isTwoHandHeart({ landmarks: h1 }, { landmarks: h2 }, 1);
     expect(pt).not.toBeNull();
     expect(pt!.x).toBeCloseTo(0.5, 1);
+
+    // Prayer/namaste hands where wrists touch and index/thumb sit flat together
+    const p1 = makeBaseHand();
+    const p2 = makeBaseHand();
+    p1[0] = { x: 0.49, y: 0.70 }; p1[5] = { x: 0.49, y: 0.54 }; p1[8] = { x: 0.49, y: 0.45 }; p1[4] = { x: 0.49, y: 0.46 };
+    p2[0] = { x: 0.51, y: 0.70 }; p2[5] = { x: 0.51, y: 0.54 }; p2[8] = { x: 0.51, y: 0.45 }; p2[4] = { x: 0.51, y: 0.46 };
+    expect(isTwoHandHeart({ landmarks: p1 }, { landmarks: p2 }, 1)).toBeNull();
+  });
+
+  it("detects open palm, OK sign, and thumbs up without overlapping", () => {
+    const open = makeBaseHand();
+    open[2] = { x: 0.40, y: 0.68 }; open[3] = { x: 0.34, y: 0.62 }; open[4] = { x: 0.28, y: 0.56 };
+    open[6] = { x: 0.43, y: 0.50 }; open[7] = { x: 0.41, y: 0.42 }; open[8] = { x: 0.39, y: 0.34 };
+    open[10] = { x: 0.50, y: 0.48 }; open[11] = { x: 0.50, y: 0.39 }; open[12] = { x: 0.50, y: 0.30 };
+    open[14] = { x: 0.56, y: 0.50 }; open[15] = { x: 0.58, y: 0.42 }; open[16] = { x: 0.60, y: 0.34 };
+    open[18] = { x: 0.63, y: 0.54 }; open[19] = { x: 0.66, y: 0.47 }; open[20] = { x: 0.69, y: 0.40 };
+    expect(isOpenPalm({ landmarks: open }, 1)).toBe(true);
+    expect(isOkSign({ landmarks: open }, 1)).toBe(false);
+    expect(isThumbsUp({ landmarks: open }, 1)).toBe(false);
+
+    const ok = makeBaseHand();
+    ok[3] = { x: 0.44, y: 0.56 }; ok[4] = { x: 0.46, y: 0.50 };
+    ok[6] = { x: 0.46, y: 0.55 }; ok[7] = { x: 0.47, y: 0.52 }; ok[8] = { x: 0.47, y: 0.49 };
+    ok[10] = { x: 0.51, y: 0.48 }; ok[11] = { x: 0.52, y: 0.39 }; ok[12] = { x: 0.53, y: 0.30 };
+    ok[14] = { x: 0.56, y: 0.50 }; ok[15] = { x: 0.58, y: 0.42 }; ok[16] = { x: 0.60, y: 0.34 };
+    ok[18] = { x: 0.62, y: 0.54 }; ok[19] = { x: 0.65, y: 0.47 }; ok[20] = { x: 0.68, y: 0.40 };
+    expect(isOkSign({ landmarks: ok }, 1)).toBe(true);
+    expect(isFingerHeart({ landmarks: ok }, 1)).toBe(false);
+
+    const thumb = makeBaseHand();
+    thumb[2] = { x: 0.44, y: 0.62 }; thumb[3] = { x: 0.43, y: 0.52 }; thumb[4] = { x: 0.42, y: 0.42 };
+    expect(isThumbsUp({ landmarks: thumb }, 1)).toBe(true);
+    expect(isPeace({ landmarks: thumb }, 1)).toBe(false);
+  });
+
+  it("matches nose zone specifically for scuba cat and ignores forehead/far wrist", () => {
+    const face = { x: 0.5, y: 0.4, w: 0.2, h: 0.25 };
+    const noseHand = makeBaseHand();
+    noseHand[8] = { x: 0.5, y: 0.42 };
+    expect(isHandAtFace(noseHand, face, 1)).toBe(true);
+
+    const farChin = makeBaseHand();
+    // Only wrist is somewhat below face, fingertips far away
+    farChin[0] = { x: 0.5, y: 0.58 };
+    farChin[4] = { x: 0.68, y: 0.62 };
+    farChin[8] = { x: 0.70, y: 0.62 };
+    farChin[9] = { x: 0.66, y: 0.62 };
+    farChin[12] = { x: 0.70, y: 0.64 };
+    expect(isHandAtFace(farChin, face, 1)).toBe(false);
   });
 
   it("accumulates scuba waving energy on directional reversals", () => {
     let st = createScubaWaveState();
     const face = { x: 0.5, y: 0.4, w: 0.2, h: 0.25 };
-    const noseWrist = { x: 0.5, y: 0.45 };
+    const nosePoint = { x: 0.5, y: 0.45 };
     const xs = [0.75, 0.79, 0.84, 0.78, 0.72, 0.79, 0.85];
     let waving = false;
     for (const x of xs) {
-      const res = updateScubaWaving(st, { x, y: 0.55 }, face, noseWrist, 1);
+      const res = updateScubaWaving(st, { x, y: 0.55 }, face, nosePoint, 1);
       st = res.state;
       waving = res.isWaving;
     }

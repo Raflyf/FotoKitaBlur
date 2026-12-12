@@ -3,6 +3,7 @@ import type {
   FingerStates,
   GestureFrameResult,
   HandInput,
+  Handedness,
   Landmark2D,
   Landmark3D,
   Point2D,
@@ -40,16 +41,20 @@ export function ccw(a: Landmark2D, b: Landmark2D, c: Landmark2D): boolean {
   return (c.y - a.y) * (b.x - a.x) > (b.y - a.y) * (c.x - a.x);
 }
 
-function has3D(hand: HandInput): hand is { landmarks: readonly Landmark2D[]; worldLandmarks: readonly Landmark3D[] } {
+function has3D(hand: HandInput): hand is HandInput & { worldLandmarks: readonly Landmark3D[] } {
   return Array.isArray(hand.worldLandmarks) && hand.worldLandmarks.length >= 21;
 }
 
 function getDist(hand: HandInput, i: number, j: number, ar: number): number {
-  return has3D(hand) ? getDistance3D(hand.worldLandmarks[i]!, hand.worldLandmarks[j]!) : getDistance2D(hand.landmarks[i]!, hand.landmarks[j]!, ar);
+  return has3D(hand)
+    ? getDistance3D(hand.worldLandmarks[i]!, hand.worldLandmarks[j]!)
+    : getDistance2D(hand.landmarks[i]!, hand.landmarks[j]!, ar);
 }
 
 function getCos(hand: HandInput, a: number, b: number, c: number, ar: number): number {
-  return has3D(hand) ? getJointCosine3D(hand.worldLandmarks[a]!, hand.worldLandmarks[b]!, hand.worldLandmarks[c]!) : getJointCosine2D(hand.landmarks[a]!, hand.landmarks[b]!, hand.landmarks[c]!, ar);
+  return has3D(hand)
+    ? getJointCosine3D(hand.worldLandmarks[a]!, hand.worldLandmarks[b]!, hand.worldLandmarks[c]!)
+    : getJointCosine2D(hand.landmarks[a]!, hand.landmarks[b]!, hand.landmarks[c]!, ar);
 }
 
 function minPalmFor(hand: HandInput): number {
@@ -63,7 +68,7 @@ export function isFingerExtended(hand: HandInput, mcp: number, pip: number, tip:
   const dPipM = getDist(hand, pip, mcp, ar);
   const cos = getCos(hand, mcp, pip, tip, ar);
   const byDist = dTipM > dPipM * 1.15 && dTipW > dPipW * 1.08;
-  return byDist && cos > (has3D(hand) ? 0.45 : 0.20);
+  return byDist && cos > (has3D(hand) ? 0.42 : 0.18);
 }
 
 export function isFingerFolded(hand: HandInput, mcp: number, pip: number, tip: number, ar = 1): boolean {
@@ -71,14 +76,14 @@ export function isFingerFolded(hand: HandInput, mcp: number, pip: number, tip: n
   const dPipW = getDist(hand, pip, 0, ar);
   const dTipM = getDist(hand, tip, mcp, ar);
   const dPipM = getDist(hand, pip, mcp, ar);
-  if (dTipW <= dPipW * 1.06 || dTipM <= dPipM * 1.25) return true;
-  return has3D(hand) && getCos(hand, mcp, pip, tip, ar) < 0.25;
+  if (dTipW <= dPipW * 1.08 || dTipM <= dPipM * 1.25) return true;
+  return getCos(hand, mcp, pip, tip, ar) < (has3D(hand) ? 0.25 : 0.12);
 }
 
 export function isThumbExtended(hand: HandInput, ar = 1): boolean {
   const palm = getDist(hand, 0, 9, ar);
   if (palm < minPalmFor(hand)) return false;
-  return getDist(hand, 4, 5, ar) > palm * 0.58 && getDist(hand, 4, 17, ar) > getDist(hand, 3, 17, ar) * 1.04;
+  return getDist(hand, 4, 5, ar) > palm * 0.56 && getDist(hand, 4, 17, ar) > getDist(hand, 3, 17, ar) * 1.04;
 }
 
 export function getFingerStates(hand: HandInput, ar = 1): FingerStates {
@@ -108,12 +113,14 @@ export function isPeace(hand: HandInput, ar = 1): boolean {
   if (!isFingerFolded(hand, 13, 14, 16, ar) || !isFingerFolded(hand, 17, 18, 20, ar)) return false;
   const iReach = getDist(hand, 8, 0, ar);
   const mReach = getDist(hand, 12, 0, ar);
-  if (iReach < palm * 0.80 || mReach < palm * 0.80) return false;
+  if (iReach < palm * 0.78 || mReach < palm * 0.78) return false;
   const ratio = mReach / Math.max(1e-4, iReach);
-  if (ratio > 1.25 || ratio < 0.75) return false;
-  if (getDist(hand, 8, 5, ar) < palm * 0.50 || getDist(hand, 8, 12, ar) < palm * 0.18) return false;
+  if (ratio > 1.30 || ratio < 0.72) return false;
+  // Relaxed V-spread (>= 0.10 * palm) so tight V shapes still register
+  if (getDist(hand, 8, 5, ar) < palm * 0.48 || getDist(hand, 8, 12, ar) < palm * 0.10) return false;
+  // Allow relaxed thumb; reject only widely abducted thumb (like 3-finger L+middle)
   const thumbDist = getDist(hand, 4, 0, ar);
-  if (thumbDist > palm * 1.45 && thumbDist > iReach * 0.90) return false;
+  if (thumbDist > palm * 1.75 && isThumbExtended(hand, ar) && getDist(hand, 4, 5, ar) > palm * 0.88) return false;
   return true;
 }
 
@@ -124,13 +131,28 @@ function segmentsIntersect(a: Landmark2D, b: Landmark2D, c: Landmark2D, d: Landm
 export function isFingerHeart(hand: HandInput, ar = 1): boolean {
   const palm = getDist(hand, 0, 9, ar);
   if (palm < minPalmFor(hand)) return false;
-  if (!isFingerFolded(hand, 9, 10, 12, ar) || !isFingerFolded(hand, 13, 14, 16, ar) || !isFingerFolded(hand, 17, 18, 20, ar)) return false;
+  if (!isFingerFolded(hand, 13, 14, 16, ar) || !isFingerFolded(hand, 17, 18, 20, ar)) return false;
+
   const iDist = getDist(hand, 8, 0, ar);
   const tDist = getDist(hand, 4, 0, ar);
   const mDist = getDist(hand, 12, 0, ar);
   const iReach = getDist(hand, 8, 5, ar);
-  if (iDist < palm * 0.90 || tDist < palm * 0.80 || iReach < palm * 0.45) return false;
-  if (mDist > 1e-4 && iDist / mDist < 1.03) return false;
+  if (iDist < palm * 0.85 || tDist < palm * 0.76 || iReach < palm * 0.42) return false;
+
+  const tipDist = getDist(hand, 4, 8, ar);
+  const dipDist = getDist(hand, 4, 7, ar);
+  const tightlyPinched = tipDist < palm * 0.45 || dipDist < palm * 0.38;
+
+  // Middle finger occlusion tolerance when viewed sideways and tightly pinched
+  const middleFolded = isFingerFolded(hand, 9, 10, 12, ar);
+  if (!middleFolded) {
+    const middleClearlyUp = isFingerExtended(hand, 9, 10, 12, ar) && mDist > iDist * 1.04;
+    if (!tightlyPinched || middleClearlyUp) return false;
+  }
+
+  const minRatio = tightlyPinched ? 0.94 : 1.02;
+  if (mDist > 1e-4 && iDist / mDist < minRatio) return false;
+
   let thumbAhead = 0;
   if (has3D(hand)) {
     const w = hand.worldLandmarks;
@@ -143,11 +165,9 @@ export function isFingerHeart(hand: HandInput, ar = 1): boolean {
     const tx = (l[4]!.x - l[6]!.x) * ar, ty = l[4]!.y - l[6]!.y;
     thumbAhead = (tx * ax + ty * ay) / (palm * palm);
   }
-  if (thumbAhead < -0.35) return false;
-  const tipDist = getDist(hand, 4, 8, ar);
-  const dipDist = getDist(hand, 4, 7, ar);
-  if (tipDist < palm * 0.45 || dipDist < palm * 0.38) return true;
-  if (tipDist > palm * 0.75) return false;
+  if (thumbAhead < -0.40) return false;
+  if (tightlyPinched) return true;
+  if (tipDist > palm * 0.78) return false;
   const l = hand.landmarks;
   return (
     segmentsIntersect(l[3]!, l[4]!, l[6]!, l[8]!) ||
@@ -164,7 +184,11 @@ export function isTwoHandHeart(h1: HandInput, h2: HandInput, ar = 1): Point2D | 
   if (getDistance2D(l1[8]!, l2[8]!, ar) < avgPalm * 0.65 && getDistance2D(l1[4]!, l2[4]!, ar) < avgPalm * 0.65) {
     const indexY = (l1[8]!.y + l2[8]!.y) / 2;
     const thumbY = (l1[4]!.y + l2[4]!.y) / 2;
-    if (indexY <= thumbY + avgPalm * 0.25) {
+    // Wrists/palms stay separated vs flat prayer palms, and tips form a vertical heart arch
+    const wristGap = getDistance2D(l1[0]!, l2[0]!, ar);
+    const knuckleGap = getDistance2D(l1[5]!, l2[5]!, ar);
+    const archSpan = Math.abs(indexY - thumbY);
+    if (indexY <= thumbY + avgPalm * 0.25 && archSpan > avgPalm * 0.16 && (wristGap > avgPalm * 0.35 || knuckleGap > avgPalm * 0.28)) {
       return {
         x: (l1[8]!.x + l2[8]!.x + l1[4]!.x + l2[4]!.x) / 4,
         y: (l1[8]!.y + l2[8]!.y + l1[4]!.y + l2[4]!.y) / 4,
@@ -174,17 +198,58 @@ export function isTwoHandHeart(h1: HandInput, h2: HandInput, ar = 1): Point2D | 
   return null;
 }
 
+export function isOpenPalm(hand: HandInput, ar = 1): boolean {
+  const palm = getDist(hand, 0, 9, ar);
+  if (palm < minPalmFor(hand)) return false;
+  const f = getFingerStates(hand, ar);
+  if (!(f.thumb && f.index && f.middle && f.ring && f.pinky)) return false;
+  return (
+    getDist(hand, 8, 12, ar) > palm * 0.16 &&
+    getDist(hand, 12, 16, ar) > palm * 0.14 &&
+    getDist(hand, 16, 20, ar) > palm * 0.12
+  );
+}
+
+export function isOkSign(hand: HandInput, ar = 1): boolean {
+  const palm = getDist(hand, 0, 9, ar);
+  if (palm < minPalmFor(hand)) return false;
+  if (getDist(hand, 4, 8, ar) >= palm * 0.38) return false;
+  return (
+    isFingerExtended(hand, 9, 10, 12, ar) &&
+    isFingerExtended(hand, 13, 14, 16, ar) &&
+    isFingerExtended(hand, 17, 18, 20, ar)
+  );
+}
+
+export function isThumbsUp(hand: HandInput, ar = 1): boolean {
+  const palm = getDist(hand, 0, 9, ar);
+  if (palm < minPalmFor(hand)) return false;
+  if (!isThumbExtended(hand, ar)) return false;
+  if (
+    !isFingerFolded(hand, 5, 6, 8, ar) ||
+    !isFingerFolded(hand, 9, 10, 12, ar) ||
+    !isFingerFolded(hand, 13, 14, 16, ar) ||
+    !isFingerFolded(hand, 17, 18, 20, ar)
+  ) {
+    return false;
+  }
+  const lm = hand.landmarks;
+  const thumbUpward = lm[4]!.y < lm[2]!.y - MIN_PALM_2D && lm[4]!.y < lm[5]!.y;
+  return thumbUpward && getDist(hand, 4, 8, ar) > palm * 0.42;
+}
+
 export function isHandAtFace(landmarks: readonly Landmark2D[], face: Pick<FaceTrack, "x" | "y" | "w" | "h">, ar = 1): boolean {
   if (landmarks.length < 21) return false;
-  const c: Landmark2D = { x: face.x, y: face.y };
+  // Target mid-lower face (nose/mouth region) with fingers/palm, avoiding chin-resting wrist hits
+  const noseCenter: Landmark2D = { x: face.x, y: face.y + face.h * 0.08 };
   const span = Math.max(face.w * ar, face.h);
   const minD = Math.min(
-    getDistance2D(landmarks[0]!, c, ar),
-    getDistance2D(landmarks[9]!, c, ar),
-    getDistance2D(landmarks[8]!, c, ar),
-    getDistance2D(landmarks[4]!, c, ar)
+    getDistance2D(landmarks[8]!, noseCenter, ar),
+    getDistance2D(landmarks[12]!, noseCenter, ar),
+    getDistance2D(landmarks[9]!, noseCenter, ar),
+    getDistance2D(landmarks[4]!, noseCenter, ar)
   );
-  return minD < span * 0.85;
+  return minD < span * 0.55;
 }
 
 export function createScubaWaveState(): ScubaWaveState {
@@ -195,28 +260,34 @@ export function decayScubaWaveState(state: ScubaWaveState, amount = 2.0): ScubaW
   return { energy: Math.max(0, state.energy - amount), lastX: null, lastY: null, strokeDir: 0, strokeDist: 0 };
 }
 
-export function updateScubaWaving(prev: ScubaWaveState | null, waveWrist: Landmark2D, face: Pick<FaceTrack, "x" | "y" | "w" | "h">, noseWrist: Landmark2D, ar = 1): { isWaving: boolean; state: ScubaWaveState } {
+export function updateScubaWaving(
+  prev: ScubaWaveState | null,
+  wavePoint: Landmark2D,
+  face: Pick<FaceTrack, "x" | "y" | "w" | "h">,
+  nosePoint: Landmark2D,
+  ar = 1
+): { isWaving: boolean; state: ScubaWaveState } {
   const state: ScubaWaveState = prev ? { ...prev } : createScubaWaveState();
   const c: Landmark2D = { x: face.x, y: face.y };
   const span = Math.max(face.w * ar, face.h);
-  if (getDistance2D(waveWrist, c, ar) <= span * 0.45 || getDistance2D(waveWrist, noseWrist, ar) <= span * 0.45) {
+  if (getDistance2D(wavePoint, c, ar) <= span * 0.42 || getDistance2D(wavePoint, nosePoint, ar) <= span * 0.40) {
     const decayed = decayScubaWaveState(state, 2.0);
     return { isWaving: decayed.energy >= 20, state: decayed };
   }
   if (state.lastX === null || state.lastY === null) {
-    state.lastX = waveWrist.x;
-    state.lastY = waveWrist.y;
+    state.lastX = wavePoint.x;
+    state.lastY = wavePoint.y;
   }
-  const dx = (waveWrist.x - state.lastX) * ar;
-  const dy = waveWrist.y - state.lastY;
-  state.lastX = waveWrist.x;
-  state.lastY = waveWrist.y;
-  if (Math.hypot(dx, dy) < 0.007) {
+  const dx = (wavePoint.x - state.lastX) * ar;
+  const dy = wavePoint.y - state.lastY;
+  state.lastX = wavePoint.x;
+  state.lastY = wavePoint.y;
+  if (Math.hypot(dx, dy) < 0.0055) {
     state.energy = Math.max(0, state.energy - 1.5);
     state.strokeDist *= 0.85;
   } else {
     const primary = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
-    const dir: -1 | 0 | 1 = primary > 0.004 ? 1 : primary < -0.004 ? -1 : 0;
+    const dir: -1 | 0 | 1 = primary > 0.0035 ? 1 : primary < -0.0035 ? -1 : 0;
     if (dir !== 0) {
       if (state.strokeDir === 0) {
         state.strokeDir = dir;
@@ -224,7 +295,7 @@ export function updateScubaWaving(prev: ScubaWaveState | null, waveWrist: Landma
       } else if (dir === state.strokeDir) {
         state.strokeDist += Math.abs(primary);
       } else {
-        if (state.strokeDist >= Math.min(span * 0.15, 0.032)) {
+        if (state.strokeDist >= Math.min(span * 0.14, 0.028)) {
           state.energy = Math.min(100, state.energy + 24.0);
         }
         state.strokeDir = dir;
@@ -237,46 +308,107 @@ export function updateScubaWaving(prev: ScubaWaveState | null, waveWrist: Landma
 
 const EMPTY_FINGERS: FingerStates = { thumb: false, index: false, middle: false, ring: false, pinky: false };
 
-export function evaluateGestures(hands: readonly HandInput[], faces: readonly FaceTrack[], scubaState: ScubaWaveState, ar = 1): { gestures: GestureFrameResult; nextScubaState: ScubaWaveState } {
-  const gestures: GestureFrameResult = { peace: false, fingerHeart: false, twoHandHeart: false, middleFinger: false, scubacat: false, heartSpawns: [], cheekySpawns: [], fingers: { ...EMPTY_FINGERS } };
+function orderHandsDeterministically(hands: readonly HandInput[]): HandInput[] {
+  if (hands.length <= 1) return [...hands];
+  const rank = (h: Handedness | undefined): number => (h === "Right" ? 0 : h === "Left" ? 1 : 2);
+  return [...hands].sort((a, b) => rank(a.handedness) - rank(b.handedness));
+}
+
+export function evaluateGestures(
+  hands: readonly HandInput[],
+  faces: readonly FaceTrack[],
+  scubaState: ScubaWaveState,
+  ar = 1
+): { gestures: GestureFrameResult; nextScubaState: ScubaWaveState } {
+  const gestures: GestureFrameResult = {
+    peace: false,
+    fingerHeart: false,
+    twoHandHeart: false,
+    middleFinger: false,
+    scubacat: false,
+    openPalm: false,
+    okSign: false,
+    thumbsUp: false,
+    heartSpawns: [],
+    cheekySpawns: [],
+    thumbsUpSpawns: [],
+    fingers: { ...EMPTY_FINGERS },
+    secondaryFingers: null,
+    primaryHandedness: "Unknown",
+    secondaryHandedness: null,
+  };
   if (hands.length === 0) return { gestures, nextScubaState: decayScubaWaveState(scubaState, 4.0) };
-  gestures.fingers = getFingerStates(hands[0]!, ar);
-  let middleActive = false;
-  for (const h of hands) {
+
+  const ordered = orderHandsDeterministically(hands);
+  const primary = ordered[0]!;
+  gestures.fingers = getFingerStates(primary, ar);
+  gestures.primaryHandedness = primary.handedness ?? "Unknown";
+
+  if (ordered.length >= 2 && ordered[1]) {
+    gestures.secondaryFingers = getFingerStates(ordered[1], ar);
+    gestures.secondaryHandedness = ordered[1].handedness ?? "Unknown";
+  }
+
+  for (const h of ordered) {
     if (isMiddleFinger(h, ar)) {
-      middleActive = true;
       gestures.middleFinger = true;
       gestures.cheekySpawns.push({ x: h.landmarks[12]!.x, y: h.landmarks[12]!.y });
     }
-  }
-  for (const h of hands) {
     if (isFingerHeart(h, ar)) {
       gestures.fingerHeart = true;
-      gestures.heartSpawns.push({ x: (h.landmarks[4]!.x + h.landmarks[8]!.x) / 2, y: (h.landmarks[4]!.y + h.landmarks[8]!.y) / 2 });
+      gestures.heartSpawns.push({
+        x: (h.landmarks[4]!.x + h.landmarks[8]!.x) / 2,
+        y: (h.landmarks[4]!.y + h.landmarks[8]!.y) / 2,
+      });
+    }
+    if (isPeace(h, ar)) {
+      gestures.peace = true;
+    }
+    if (isOpenPalm(h, ar)) {
+      gestures.openPalm = true;
+    }
+    if (isOkSign(h, ar)) {
+      gestures.okSign = true;
+    }
+    if (isThumbsUp(h, ar)) {
+      gestures.thumbsUp = true;
+      gestures.thumbsUpSpawns.push({ x: h.landmarks[4]!.x, y: h.landmarks[4]!.y });
     }
   }
-  if (!middleActive) {
-    for (const h of hands) {
-      if (isPeace(h, ar)) { gestures.peace = true; break; }
+
+  if (ordered.length >= 2) {
+    const center = isTwoHandHeart(ordered[0]!, ordered[1]!, ar);
+    if (center) {
+      gestures.twoHandHeart = true;
+      gestures.heartSpawns.push(center);
     }
   }
-  if (hands.length >= 2) {
-    const center = isTwoHandHeart(hands[0]!, hands[1]!, ar);
-    if (center) { gestures.twoHandHeart = true; gestures.heartSpawns.push(center); }
-  }
+
   let nextScubaState = scubaState;
-  if (faces.length > 0 && hands.length >= 2) {
+  if (faces.length > 0 && ordered.length >= 2) {
     let matchedFace: FaceTrack | null = null;
     let noseIdx = -1;
     for (const f of faces) {
-      for (let i = 0; i < hands.length; i++) {
-        if (isHandAtFace(hands[i]!.landmarks, f, ar)) { matchedFace = f; noseIdx = i; break; }
+      for (let i = 0; i < ordered.length; i++) {
+        if (isHandAtFace(ordered[i]!.landmarks, f, ar)) {
+          matchedFace = f;
+          noseIdx = i;
+          break;
+        }
       }
       if (noseIdx !== -1) break;
     }
     if (matchedFace && noseIdx !== -1) {
       const waveIdx = noseIdx === 0 ? 1 : 0;
-      const res = updateScubaWaving(scubaState, hands[waveIdx]!.landmarks[0]!, matchedFace, hands[noseIdx]!.landmarks[0]!, ar);
+      const wh = ordered[waveIdx]!.landmarks;
+      const nh = ordered[noseIdx]!.landmarks;
+      // Track palm/mid-finger midpoint so wrist-pivoted waves still generate clear strokes
+      const wavePoint: Landmark2D = {
+        x: (wh[9]!.x + wh[12]!.x) * 0.5,
+        y: (wh[9]!.y + wh[12]!.y) * 0.5,
+      };
+      const nosePoint: Landmark2D = nh[9]!;
+      const res = updateScubaWaving(scubaState, wavePoint, matchedFace, nosePoint, ar);
       nextScubaState = res.state;
       if (res.isWaving) gestures.scubacat = true;
     } else {
@@ -285,5 +417,6 @@ export function evaluateGestures(hands: readonly HandInput[], faces: readonly Fa
   } else {
     nextScubaState = decayScubaWaveState(scubaState, 2.0);
   }
+
   return { gestures, nextScubaState };
 }

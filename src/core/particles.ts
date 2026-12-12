@@ -1,5 +1,6 @@
 const EMOJI_FONT = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
 const MAX_PARTICLES = 30;
+const MAX_SPRITE_CACHE = 96;
 
 export const HEART_EMOJIS = [
   "\u{1F496}",
@@ -27,6 +28,14 @@ export const CHEEKY_CROWN_EMOJIS = [
   "\u{1F445}",
 ] as const;
 
+export const THUMBS_UP_EMOJIS = [
+  "\u{1F44D}",
+  "\u2728",
+  "\u2B50",
+  "\u{1F525}",
+  "\u{1F4AF}",
+] as const;
+
 interface ParticleItem {
   x: number; y: number; vx: number; vy: number;
   size: number; opacity: number; fadeRate: number;
@@ -41,7 +50,12 @@ export class ParticleSystem {
     const qSize = Math.max(16, Math.round(size / 4) * 4);
     const key = `${emoji}_${qSize}`;
     const cached = this.spriteCache.get(key);
-    if (cached) return cached;
+    if (cached) {
+      // Refresh insertion order for O(1) LRU eviction
+      this.spriteCache.delete(key);
+      this.spriteCache.set(key, cached);
+      return cached;
+    }
     const pad = Math.ceil(qSize * 0.45);
     const dim = qSize + pad * 2;
     const c = document.createElement("canvas");
@@ -54,7 +68,10 @@ export class ParticleSystem {
       g.textBaseline = "middle";
       g.fillText(emoji, dim / 2, dim / 2);
     }
-    if (this.spriteCache.size > 96) this.spriteCache.clear();
+    if (this.spriteCache.size >= MAX_SPRITE_CACHE) {
+      const oldestKey = this.spriteCache.keys().next().value;
+      if (oldestKey !== undefined) this.spriteCache.delete(oldestKey);
+    }
     this.spriteCache.set(key, c);
     return c;
   }
@@ -99,7 +116,15 @@ export class ParticleSystem {
     this.items.length = write;
   }
 
-  public draw3DCrown(ctx: CanvasRenderingContext2D, cx: number, cyFace: number, fw: number, fh: number, angle: number, emojis: readonly string[]): void {
+  public draw3DCrown(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cyFace: number,
+    fw: number,
+    fh: number,
+    angle: number,
+    emojis: readonly string[]
+  ): void {
     if (emojis.length === 0) return;
     const count = 6;
     const rx = fw * 0.58;

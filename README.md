@@ -2,30 +2,42 @@
 
 Aplikasi deteksi gestur tangan dan wajah secara real-time untuk perlindungan privasi layar dan efek visual interaktif. Seluruh pemrosesan visi komputer berjalan 100% secara lokal di browser atau aplikasi desktop Tauri tanpa mengirim frame kamera ke server mana pun.
 
-Versi 2.0 merupakan rebuild penuh menggunakan TypeScript, Vite, MediaPipe Tasks Vision (WASM/GPU lokal), dan Tauri v2 (Rust + rodio untuk pemutaran audio desktop).
+Versi 2.0 dibangun ulang menggunakan TypeScript, Vite, MediaPipe Tasks Vision (WASM/GPU lokal), dan Tauri v2 (Rust + `rodio` dengan pre-decode segmen di memori).
 
 ## Fitur Utama
 
-- **Pemrosesan Lokal Penuh**: Menggunakan model MediaPipe `hand_landmarker.task` dan `blaze_face_short_range.tflite` serta runtime WASM yang disajikan secara lokal.
-- **Full-Screen Privacy Blur**: Gestur Peace memicu blur seluruh layar dengan hysteresis (`HOLD_FRAMES = 16`) dan intensitas yang dapat diatur (`5px` sampai `80px`).
-- **Dual Runtime (Web & Desktop)**: Berjalan di browser modern lewat Vite maupun sebagai aplikasi desktop native melalui Tauri v2, lengkap dengan `AudioBridge` yang otomatis beralih antara HTML5 Audio dan backend Rust `rodio`.
-- **Pelacakan Wajah & Mahkota 3D**: `FaceTracker` melacak posisi wajah dengan Exponential Moving Average (EMA) untuk merender mahkota emoji 3D yang berputar di atas kepala.
-- **Diagnostik & Kontrol Real-Time**: Panel status jari tangan utama (`Jempol`, `Telunjuk`, `Tengah`, `Manis`, `Kelingking`), toggle skeleton tangan, slider sensitivitas deteksi (`10%` - `90%`), pemutar musik latar, dan Kamus Gestur interaktif.
+- **Pemrosesan Lokal & Akurasi Tinggi**: Menggunakan `HandLandmarker` (dengan deteksi handedness Kiri/Kanan) dan `FaceDetector` secara lokal, dilengkapi **One-Euro Filter** pada landmark serta **temporal hysteresis** (`GestureStabilizer`) di semua gestur untuk mencegah kedipan.
+- **Mode Blur Fleksibel & Anti-Intip**:
+  - **Layar Penuh** (`full`): Blur offscreen multi-pass berbiaya konstan tanpa edge bleeding dan tanpa mengaburkan partikel/kerangka tangan.
+  - **Wajah Saja** (`face`): Memblur hanya bounding box wajah yang terlacak (fallback otomatis ke layar penuh jika wajah hilang agar privasi tetap aman).
+  - **Sensor Piksel** (`pixelate`): Efek mozaik kotak pada wajah terlacak.
+  - **Auto Anti-Intip**: Mengaktifkan blur privasi otomatis ketika terdeteksi lebih dari 1 wajah di kamera.
+- **Ambil Foto, Timer Gestur, & Rekam Klip**: Tombol shutter PNG (`Ambil Foto`), timer otomatis 3-2-1 lewat gestur **Telapak Terbuka**, serta perekam video WebM langsung dari kanvas.
+- **Filter Warna & Kontrol Kamera Lengkap**: Pilihan sumber kamera, resolusi (`480p` / `720p`), toggle mirror video, filter warna (`Normal`, `Monokrom`, `Warm Vintage`, `Cyberpunk Neon`), kontrol volume audio, Mode Fokus (`Mode Fokus`), dan persistensi pengaturan via `localStorage`.
+- **Dual Runtime & Bahasa (ID / EN)**: Berjalan di web maupun desktop Tauri v2, dilengkapi switcher bahasa Indonesia/Inggris, layout 2-kolom responsif, aksesibilitas keyboard (`:focus-visible`), serta pintasan keyboard.
 
 ## Daftar Gestur
 
 | Gestur | Cara Melakukan | Efek |
 | --- | --- | --- |
-| Peace (Dua Jari) | Angkat telunjuk dan jari tengah membentuk huruf V, tekuk jari manis dan kelingking | Seluruh layar terblur |
+| Peace (Dua Jari) | Angkat telunjuk dan jari tengah membentuk V, tekuk jari manis dan kelingking | Mengaktifkan mode blur privasi |
 | Love Satu Tangan | Dekatkan atau silangkan ujung ibu jari dan telunjuk (Korean finger heart) | Partikel emoji hati melayang |
-| Love Dua Tangan | Satukan kedua ujung telunjuk di atas dan kedua ibu jari di bawah membentuk hati | Partikel hati dari tengah gestur |
-| Jari Tengah | Angkat jari tengah tegak, tekuk telunjuk, manis, dan kelingking | Partikel cheeky (memblokir false-positive Peace) |
-| Tutup Hidung & Melambai | Tutup hidung dengan satu tangan sambil melambaikan tangan lain di dekat wajah | Overlay GIF Scuba Cat + audio loop Kicau Mania |
+| Love Dua Tangan | Satukan kedua ujung telunjuk di atas dan ibu jari di bawah membentuk hati | Partikel hati besar di tengah tangan |
+| Jari Tengah | Angkat jari tengah tegak, tekuk telunjuk, manis, dan kelingking | Partikel cheeky (tidak memblokir Peace di tangan lain) |
+| Tutup Hidung & Melambai | Dekatkan satu tangan ke area hidung sambil melambaikan tangan lain di samping | Overlay GIF Scuba Cat + audio loop Kicau Mania |
+| Telapak Terbuka (5 Jari) | Buka kelima jari ke kamera dan tahan ~1 detik | Memicu countdown foto 3-2-1 otomatis |
+| Gestur OK | Tempelkan ujung jempol & telunjuk melingkar, luruskan 3 jari lain | Mengganti filter warna kanvas secara siklis |
+| Jempol Ke Atas | Acungkan ibu jari ke atas dengan empat jari lain tertekuk | Semburan partikel bintang & jempol |
 
-Toggle tambahan pada pengaturan:
-- **Show Hand Skeleton**: Menampilkan garis tulang dan titik landmark 21 sendi tangan.
-- **Mahkota Love Halo**: Menampilkan mahkota emoji hati mengorbit di atas wajah.
-- **Mahkota Jari Tengah Halo**: Menampilkan mahkota emoji cheeky mengorbit di atas wajah.
+## Pintasan Keyboard
+
+- `Space`: Nyalakan / matikan kamera
+- `B`: Toggle Blur Manual (panic blur tanpa gestur)
+- `S`: Ambil Foto (PNG)
+- `R`: Mulai / hentikan rekam klip video (WebM)
+- `M`: Putar / hentikan musik latar
+- `K`: Buka / tutup tab Kamus Gestur
+- `F`: Masuk / keluar Mode Fokus (`Esc` untuk keluar)
 
 ## Prasyarat
 
@@ -93,33 +105,37 @@ cargo check
 ## Struktur Proyek
 
 ```text
-index.html                  Halaman utama UI dan Kamus Gestur
+index.html                  Halaman utama UI 2-kolom, Mode Fokus, dan Kamus Gestur
 package.json                Skrip npm, dependensi Vite, Vitest, MediaPipe, dan Tauri
 scripts/sync-wasm.mjs       Menyalin aset WASM MediaPipe dari node_modules ke public/wasm/
 src/
-  main.ts                   Entry point, loop kamera, state UI, dan koordinasi render
+  main.ts                   Entry point, loop kamera, capture/record, shortcut, dan state UI
   core/
-    audio.ts                AudioBridge (HTML5 Audio di web, Tauri IPC invoke di desktop)
+    audio.ts                AudioBridge (HTML5 Audio di web, Tauri IPC invoke + volume di desktop)
     faceTracker.ts          Pelacakan multi-wajah dengan EMA smoothing
-    gestures.ts             Deteksi gestur 2D/3D (Peace, Finger Heart, Two-Hand Heart, Middle Finger, Scuba Cat)
-    particles.ts            Sistem partikel emoji dan mahkota 3D berbasis sprite cache
-    renderer.ts             Canvas 2D mirror renderer, full-screen CSS blur, dan skeleton tangan
-    types.ts                Definisi tipe TypeScript untuk landmark, gestur, dan frame
-    vision.ts               Wrapper MediaPipe HandLandmarker & FaceDetector (GPU/CPU fallback)
+    gestures.ts             Deteksi gestur 2D/3D (Peace, Finger Heart, Two-Hand Heart, Middle Finger, Scuba Cat, Open Palm, OK, Thumbs Up)
+    i18n.ts                 Kamus terjemahan UI lengkap (Bahasa Indonesia & Inggris)
+    particles.ts            Sistem partikel emoji dan mahkota 3D dengan LRU sprite cache
+    renderer.ts             Canvas 2D offscreen multi-pass blur, face blur/pixelate, filter warna, dan skeleton
+    settings.ts             Persistensi pengaturan pengguna di localStorage dengan validasi batas aman
+    smoothing.ts            One-Euro Filter landmark tangan & GestureStabilizer hysteresis
+    types.ts                Definisi tipe TypeScript untuk landmark, gestur, filter, dan konfigurasi
+    vision.ts               Wrapper MediaPipe HandLandmarker (handedness) & FaceDetector (GPU/CPU + timestamp monotonik)
   ui/
-    styles.css              Stylesheet aplikasi
+    styles.css              Stylesheet 2-kolom responsif, WCAG AA contrast, focus-visible, dan reduced-motion
 src-tauri/
   Cargo.toml                Manifest crate Rust (tauri, serde, rodio)
   tauri.conf.json           Konfigurasi window dan bundle Tauri v2
   capabilities/default.json Permission default Tauri v2
-  src/lib.rs                Thread audio rodio dan command play/stop BGM & Kicau
+  src/lib.rs                Thread audio rodio dengan pre-decode cache, pemulihan device, dan kontrol volume
 public/
   cat-scuba.gif             Overlay animasi Scuba Cat
   models/                   Model MediaPipe lokal (hand_landmarker.task, blaze_face_short_range.tflite)
   media/                    Direktori file audio lokal (MP3 di-gitignore)
   wasm/                     Runtime WASM MediaPipe hasil sync-wasm (di-gitignore)
 tests/
-  gestures.test.ts          Unit test Vitest untuk logika deteksi gestur
+  gestures.test.ts          Unit test Vitest untuk deteksi semua gestur
+  smoothing.test.ts         Unit test One-Euro Filter, smoother, stabilizer, dan settings
 ```
 
 ## Teknologi
@@ -127,4 +143,4 @@ tests/
 - TypeScript 5.8, Vite 6, Vitest 3
 - `@mediapipe/tasks-vision` (HandLandmarker & FaceDetector)
 - Tauri v2 (`@tauri-apps/api`, `@tauri-apps/cli`)
-- Rust + `rodio` 0.20 (dekode dan loop MP3 native di thread terpisah)
+- Rust + `rodio` 0.20 (pre-decoded `SamplesBuffer` loop dan kontrol volume di thread terpisah)

@@ -27,8 +27,11 @@ export interface FaceTrack extends RawFaceBox {
   missedFrames: number;
 }
 
-export type BlurMode = "face" | "full";
+export type Handedness = "Left" | "Right" | "Unknown";
+export type BlurMode = "full" | "face" | "pixelate";
+export type ColorFilterMode = "normal" | "mono" | "warm" | "cyber";
 export type CrownMode = "none" | "love" | "cheeky";
+export type Language = "id" | "en";
 
 export interface FingerStates {
   thumb: boolean;
@@ -52,19 +55,36 @@ export interface GestureFrameResult {
   twoHandHeart: boolean;
   middleFinger: boolean;
   scubacat: boolean;
+  openPalm: boolean;
+  okSign: boolean;
+  thumbsUp: boolean;
   heartSpawns: Point2D[];
   cheekySpawns: Point2D[];
+  thumbsUpSpawns: Point2D[];
   fingers: FingerStates;
+  secondaryFingers: FingerStates | null;
+  primaryHandedness: Handedness;
+  secondaryHandedness: Handedness | null;
 }
 
 export interface HandInput {
   landmarks: readonly Landmark2D[];
   worldLandmarks?: readonly Landmark3D[];
+  handedness?: Handedness;
+  score?: number;
 }
 
-export interface VisionFrame {
-  hands: HandInput[];
-  faces: RawFaceBox[];
-  aspectRatio: number;
-  timestampMs: number;
+export interface AppSettings {
+  language: Language;
+  blurPx: number;
+  blurMode: BlurMode;
+  confidencePct: number;
+  showSkeleton: boolean;
+  crownMode: CrownMode;
+  mirrorVideo: boolean;
+  antiPeep: boolean;
+  colorFilter: ColorFilterMode;
+  volumePct: number;
+  cameraDeviceId: string;
+  captureQuality: "sd" | "hd";
 }
