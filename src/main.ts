@@ -946,6 +946,11 @@ selectColorFilter.addEventListener("change", () => {
 blurInput.addEventListener("input", () => {
   settings.blurPx = Number.parseInt(blurInput.value, 10) || 25;
   blurLabel.textContent = `${settings.blurPx}px`;
+});
+
+blurInput.addEventListener("change", () => {
+  settings.blurPx = Number.parseInt(blurInput.value, 10) || 25;
+  blurLabel.textContent = `${settings.blurPx}px`;
   saveSettings(settings);
 });
 
@@ -965,6 +970,10 @@ volumeInput.addEventListener("input", () => {
   settings.volumePct = Number.parseInt(volumeInput.value, 10) || 0;
   volumeLabel.textContent = `${settings.volumePct}%`;
   audio.setVolume(settings.volumePct / 100);
+});
+
+volumeInput.addEventListener("change", () => {
+  settings.volumePct = Number.parseInt(volumeInput.value, 10) || 0;
   saveSettings(settings);
 });
 

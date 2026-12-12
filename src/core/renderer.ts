@@ -35,10 +35,10 @@ function makeSurface(): OffscreenSurface {
   return { canvas, ctx };
 }
 
-function ensureSize(surface: OffscreenSurface, width: number, height: number): void {
-  if (surface.canvas.width !== width || surface.canvas.height !== height) {
-    surface.canvas.width = width;
-    surface.canvas.height = height;
+function ensureMinSize(surface: OffscreenSurface, width: number, height: number): void {
+  if (surface.canvas.width < width || surface.canvas.height < height) {
+    surface.canvas.width = Math.max(surface.canvas.width, width);
+    surface.canvas.height = Math.max(surface.canvas.height, height);
   }
 }
 
@@ -120,20 +120,20 @@ export class SceneRenderer {
       return;
     }
 
-    // Keep offscreen surface >= 180px wide so upscaling never turns blocky, then run padded Gaussian filter
-    const bw = Math.max(180, Math.round(w / 2.5));
-    const bh = Math.max(135, Math.round((bw * h) / Math.max(1, w)));
-    const scaledBlur = Math.max(2, Math.round((opts.blurPx * bw) / Math.max(1, w)));
-    const pad = Math.min(48, Math.max(6, Math.ceil(scaledBlur * 2)));
+    // Keep offscreen width ~160px and fixed pad=24 so dragging blurPx never reallocates GPU textures
+    const bw = Math.max(160, Math.round(w / 4));
+    const bh = Math.max(120, Math.round((bw * h) / Math.max(1, w)));
+    const scaledBlur = Math.max(1, Math.min(14, Math.round(opts.blurPx * 0.18)));
+    const pad = 24;
 
-    ensureSize(this.blurA, bw + pad * 2, bh + pad * 2);
-    ensureSize(this.blurB, bw, bh);
+    ensureMinSize(this.blurA, bw + pad * 2, bh + pad * 2);
+    ensureMinSize(this.blurB, bw, bh);
 
     const aCtx = this.blurA.ctx;
     aCtx.save();
     aCtx.filter = cssFilterFor(opts.colorFilter);
     aCtx.imageSmoothingEnabled = true;
-    aCtx.imageSmoothingQuality = "high";
+    aCtx.imageSmoothingQuality = "medium";
     if (opts.mirror) {
       aCtx.translate(pad + bw, pad);
       aCtx.scale(-1, 1);
@@ -154,7 +154,7 @@ export class SceneRenderer {
       aCtx.restore();
     }
 
-    // Clamp-extend 1px border strips into padding margin to prevent dark border vignette during blur
+    // Clamp-extend 1px border strips into fixed padding margin so blur never pulls black borders
     aCtx.drawImage(this.blurA.canvas, pad, pad, bw, 1, pad, 0, bw, pad);
     aCtx.drawImage(this.blurA.canvas, pad, pad + bh - 1, bw, 1, pad, pad + bh, bw, pad);
     aCtx.drawImage(this.blurA.canvas, pad, 0, 1, bh + pad * 2, 0, 0, pad, bh + pad * 2);
@@ -163,9 +163,9 @@ export class SceneRenderer {
     const bCtx = this.blurB.ctx;
     bCtx.save();
     bCtx.imageSmoothingEnabled = true;
-    bCtx.imageSmoothingQuality = "high";
+    bCtx.imageSmoothingQuality = "medium";
     bCtx.filter = `blur(${scaledBlur}px)`;
-    bCtx.drawImage(this.blurA.canvas, pad, pad, bw, bh, 0, 0, bw, bh);
+    bCtx.drawImage(this.blurA.canvas, 0, 0, bw + pad * 2, bh + pad * 2, -pad, -pad, bw + pad * 2, bh + pad * 2);
     bCtx.restore();
 
     this.ctx.save();
@@ -194,7 +194,7 @@ export class SceneRenderer {
         const block = Math.max(6, Math.round(opts.blurPx * 0.42));
         const tw = Math.max(3, Math.round(sw / block));
         const th = Math.max(3, Math.round(sh / block));
-        ensureSize(this.faceScratch, tw, th);
+        ensureMinSize(this.faceScratch, tw, th);
         this.faceScratch.ctx.imageSmoothingEnabled = true;
         this.faceScratch.ctx.drawImage(this.canvas, sx, sy, sw, sh, 0, 0, tw, th);
 
@@ -206,26 +206,26 @@ export class SceneRenderer {
         ctx.drawImage(this.faceScratch.canvas, 0, 0, tw, th, sx, sy, sw, sh);
         ctx.restore();
       } else {
-        const bw = Math.max(48, Math.round(sw / 2));
-        const bh = Math.max(48, Math.round(sh / 2));
-        const scaledBlur = Math.max(2, Math.round(opts.blurPx * 0.45));
-        const pad = Math.min(24, Math.max(4, Math.ceil(scaledBlur * 1.5)));
-        ensureSize(this.faceScratch, bw + pad * 2, bh + pad * 2);
-        ensureSize(this.blurB, bw, bh);
+        const fbW = Math.max(48, Math.round(sw / 3));
+        const fbH = Math.max(48, Math.round(sh / 3));
+        const scaledBlur = Math.max(1, Math.min(14, Math.round(opts.blurPx * 0.20)));
+        const pad = 20;
+        ensureMinSize(this.faceScratch, fbW + pad * 2, fbH + pad * 2);
+        ensureMinSize(this.blurB, fbW, fbH);
 
         const sCtx = this.faceScratch.ctx;
         const rx = Math.max(0, sx - pad);
         const ry = Math.max(0, sy - pad);
         const rw = Math.min(w - rx, sw + pad * 2);
         const rh = Math.min(h - ry, sh + pad * 2);
-        sCtx.drawImage(this.canvas, rx, ry, rw, rh, 0, 0, bw + pad * 2, bh + pad * 2);
+        sCtx.drawImage(this.canvas, rx, ry, rw, rh, 0, 0, fbW + pad * 2, fbH + pad * 2);
 
         const bCtx = this.blurB.ctx;
         bCtx.save();
         bCtx.imageSmoothingEnabled = true;
-        bCtx.imageSmoothingQuality = "high";
+        bCtx.imageSmoothingQuality = "medium";
         bCtx.filter = `blur(${scaledBlur}px)`;
-        bCtx.drawImage(this.faceScratch.canvas, pad, pad, bw, bh, 0, 0, bw, bh);
+        bCtx.drawImage(this.faceScratch.canvas, 0, 0, fbW + pad * 2, fbH + pad * 2, -pad, -pad, fbW + pad * 2, fbH + pad * 2);
         bCtx.restore();
 
         ctx.save();
@@ -234,7 +234,7 @@ export class SceneRenderer {
         ctx.clip();
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(this.blurB.canvas, 0, 0, bw, bh, sx, sy, sw, sh);
+        ctx.drawImage(this.blurB.canvas, 0, 0, fbW, fbH, sx, sy, sw, sh);
         ctx.restore();
       }
     }
