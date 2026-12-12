@@ -1,5 +1,5 @@
 import "./ui/styles.css";
-import { AudioBridge } from "./core/audio";
+import { AudioBridge, type RecordingAudioHandle } from "./core/audio";
 import { FaceTracker } from "./core/faceTracker";
 import { createScubaWaveState, evaluateGestures } from "./core/gestures";
 import { formatHandedness, getColorFilterLabel, getStrings } from "./core/i18n";
@@ -90,12 +90,14 @@ const checkSkeleton = el<HTMLInputElement>("check-skeleton");
 const checkMirror = el<HTMLInputElement>("check-mirror");
 const checkAntiPeep = el<HTMLInputElement>("check-anti-peep");
 const checkAutoPalm = el<HTMLInputElement>("check-auto-palm");
+const checkRecordMic = el<HTMLInputElement>("check-record-mic");
 const checkCrown = el<HTMLInputElement>("check-crown");
 const checkCheeky = el<HTMLInputElement>("check-cheeky");
 const labelSkeleton = el<HTMLLabelElement>("label-skeleton");
 const labelMirror = el<HTMLLabelElement>("label-mirror");
 const labelAntiPeep = el<HTMLLabelElement>("label-anti-peep");
 const labelAutoPalm = el<HTMLLabelElement>("label-auto-palm");
+const labelRecordMic = el<HTMLLabelElement>("label-record-mic");
 const labelCrown = el<HTMLLabelElement>("label-crown");
 const labelCheeky = el<HTMLLabelElement>("label-cheeky");
 
@@ -147,6 +149,8 @@ const FILTER_CYCLE: readonly ColorFilterMode[] = ["normal", "mono", "warm", "cyb
 let mediaStream: MediaStream | null = null;
 let mediaRecorder: MediaRecorder | null = null;
 let recordedChunks: Blob[] = [];
+let isStartingRecording = false;
+let activeRecordingAudio: RecordingAudioHandle | null = null;
 let isModelReady = false;
 let isCameraActive = false;
 let isCleanMode = false;
@@ -240,6 +244,7 @@ function applySettingsToControls(): void {
   checkMirror.checked = settings.mirrorVideo;
   checkAntiPeep.checked = settings.antiPeep;
   checkAutoPalm.checked = settings.autoPalmPhoto;
+  checkRecordMic.checked = settings.recordMic;
   checkCrown.checked = settings.crownMode === "love";
   checkCheeky.checked = settings.crownMode === "cheeky";
 }
@@ -303,6 +308,7 @@ function applyTranslations(): void {
   labelMirror.textContent = s.switchMirror;
   labelAntiPeep.textContent = s.switchAntiPeep;
   labelAutoPalm.textContent = s.switchAutoPalmPhoto;
+  labelRecordMic.textContent = s.switchRecordMic;
   labelCrown.textContent = s.switchCrownLove;
   labelCheeky.textContent = s.switchCrownCheeky;
 
@@ -516,14 +522,17 @@ function stopPhotoCountdown(): void {
 function stopRecording(): void {
   if (mediaRecorder && mediaRecorder.state === "recording") {
     mediaRecorder.stop();
+  } else {
+    activeRecordingAudio?.cleanup();
+    activeRecordingAudio = null;
   }
   btnRecord.classList.remove("is-active");
   btnRecord.setAttribute("aria-pressed", "false");
   btnRecordText.textContent = getStrings(settings.language).btnRecordStart;
 }
 
-function toggleRecording(): void {
-  if (!isCameraActive) return;
+async function toggleRecording(): Promise<void> {
+  if (!isCameraActive || isStartingRecording) return;
   const s = getStrings(settings.language);
   if (mediaRecorder && mediaRecorder.state === "recording") {
     stopRecording();
@@ -533,12 +542,25 @@ function toggleRecording(): void {
     showError(s.errRecorderUnsupported);
     return;
   }
-  const mimes = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
-  const mimeType = mimes.find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
+  isStartingRecording = true;
+  btnRecord.disabled = true;
+  let videoStream: MediaStream | null = null;
+  let audioHandle: RecordingAudioHandle | null = null;
   try {
-    const stream = canvas.captureStream(30);
+    audio.unlockWebAudio();
+    videoStream = canvas.captureStream(30);
+    audioHandle = await audio.acquireRecordingAudio(settings.recordMic);
+    const combined = new MediaStream([...videoStream.getVideoTracks(), ...audioHandle.tracks]);
+
+    const hasAudio = audioHandle.tracks.length > 0;
+    const mimes = hasAudio
+      ? ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+      : ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+    const mimeType = mimes.find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
+
     recordedChunks = [];
-    mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    activeRecordingAudio = audioHandle;
+    mediaRecorder = mimeType ? new MediaRecorder(combined, { mimeType }) : new MediaRecorder(combined);
     mediaRecorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
     };
@@ -549,14 +571,22 @@ function toggleRecording(): void {
         showToast(getStrings(settings.language).toastRecordingSaved);
       }
       recordedChunks = [];
-      stream.getTracks().forEach((t) => t.stop());
+      videoStream?.getTracks().forEach((t) => t.stop());
+      activeRecordingAudio?.cleanup();
+      activeRecordingAudio = null;
     };
     mediaRecorder.start(250);
     btnRecord.classList.add("is-active");
     btnRecord.setAttribute("aria-pressed", "true");
     btnRecordText.textContent = s.btnRecordStop;
   } catch (err) {
+    videoStream?.getTracks().forEach((t) => t.stop());
+    audioHandle?.cleanup();
+    activeRecordingAudio = null;
     showError(`${s.errRecorderUnsupported} (${err instanceof Error ? err.message : String(err)})`);
+  } finally {
+    isStartingRecording = false;
+    btnRecord.disabled = !isCameraActive;
   }
 }
 
@@ -886,7 +916,7 @@ btnEmptyStart.addEventListener("click", () => { void startCamera(); });
 btnErrorClose.addEventListener("click", hideError);
 btnPanicBlur.addEventListener("click", toggleManualBlur);
 btnSnapshot.addEventListener("click", captureSnapshot);
-btnRecord.addEventListener("click", toggleRecording);
+btnRecord.addEventListener("click", () => { void toggleRecording(); });
 
 btnClean.addEventListener("click", () => setCleanMode(!isCleanMode));
 btnExitClean.addEventListener("click", () => setCleanMode(false));
@@ -979,6 +1009,11 @@ checkAutoPalm.addEventListener("change", () => {
   saveSettings(settings);
 });
 
+checkRecordMic.addEventListener("change", () => {
+  settings.recordMic = checkRecordMic.checked;
+  saveSettings(settings);
+});
+
 checkCrown.addEventListener("change", () => {
   if (checkCrown.checked) checkCheeky.checked = false;
   settings.crownMode = checkCrown.checked ? "love" : checkCheeky.checked ? "cheeky" : "none";
@@ -1040,7 +1075,7 @@ document.addEventListener("keydown", (e) => {
   } else if (key === "s") {
     captureSnapshot();
   } else if (key === "r") {
-    toggleRecording();
+    void toggleRecording();
   } else if (key === "m") {
     void handleMusicToggle();
   } else if (key === "k") {

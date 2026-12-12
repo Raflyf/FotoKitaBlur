@@ -13,7 +13,7 @@ Versi 2.0 dibangun ulang menggunakan TypeScript, Vite, MediaPipe Tasks Vision `1
   - **Wajah Saja** (`face`): Memblur hanya bounding box wajah yang terlacak (fallback otomatis ke layar penuh jika wajah hilang agar privasi tetap aman).
   - **Sensor Piksel** (`pixelate`): Efek mozaik kotak pada wajah terlacak.
   - **Auto Anti-Intip**: Mengaktifkan blur privasi otomatis ketika terdeteksi lebih dari 1 wajah di kamera.
-- **Ambil Foto, Timer Gestur, & Rekam Klip**: Tombol shutter PNG (`Ambil Foto`), timer otomatis 3-2-1 lewat gestur **Telapak Terbuka**, serta perekam video WebM langsung dari kanvas.
+- **Ambil Foto, Timer Gestur, & Rekam Klip Audio**: Tombol shutter PNG (`Ambil Foto`), timer otomatis 3-2-1 lewat gestur **Telapak Terbuka**, serta perekam video WebM langsung dari kanvas beserta audio musik, Kicau Mania, dan mikrofon opsional (`Rekam Suara Mikrofon`).
 - **Filter Warna & Kontrol Kamera Lengkap**: Pilihan sumber kamera, resolusi (`480p` / `720p`), toggle mirror video, filter warna (`Normal`, `Monokrom`, `Warm Vintage`, `Cyberpunk Neon`), kontrol volume audio, Mode Fokus (`Mode Fokus`), dan persistensi pengaturan via `localStorage`.
 - **Dual Runtime & Bahasa (ID / EN)**: Berjalan di web maupun desktop Tauri v2, dilengkapi switcher bahasa Indonesia/Inggris, layout 2-kolom responsif, aksesibilitas keyboard (`:focus-visible`), serta pintasan keyboard.
 

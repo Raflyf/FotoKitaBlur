@@ -11,9 +11,17 @@ async function invokeTauri<T>(cmd: string, args?: Record<string, unknown>): Prom
   return invoke<T>(cmd, args);
 }
 
+export interface RecordingAudioHandle {
+  tracks: MediaStreamTrack[];
+  cleanup: () => void;
+}
+
 export class AudioBridge {
   private bgmEl: HTMLAudioElement | null = null;
   private kicauEl: HTMLAudioElement | null = null;
+  private audioCtx: AudioContext | null = null;
+  private appGain: GainNode | null = null;
+  private mixDest: MediaStreamAudioDestinationNode | null = null;
   private bgmPlaying = false;
   private kicauPlaying = false;
   private unlocked = false;
@@ -36,6 +44,41 @@ export class AudioBridge {
     }
   }
 
+  private ensureWebAudioMixer(): void {
+    if (isTauriRuntime() || this.audioCtx || typeof window === "undefined") return;
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx || !this.bgmEl || !this.kicauEl) return;
+
+    try {
+      const ctx = new Ctx();
+      const gain = ctx.createGain();
+      gain.gain.value = this.volume;
+      const dest = ctx.createMediaStreamDestination();
+
+      // Route app audio (music + kicau) to both speakers and recorder stream
+      gain.connect(ctx.destination);
+      gain.connect(dest);
+
+      // Keep element volume at 1.0 once routed through GainNode so volume slider works once cleanly
+      this.bgmEl.volume = 1.0;
+      this.kicauEl.volume = 1.0;
+      ctx.createMediaElementSource(this.bgmEl).connect(gain);
+      ctx.createMediaElementSource(this.kicauEl).connect(gain);
+
+      this.audioCtx = ctx;
+      this.appGain = gain;
+      this.mixDest = dest;
+    } catch (e) {
+      console.warn("Web Audio mixer init fallback:", e);
+    }
+  }
+
+  private resumeAudioCtx(): void {
+    if (this.audioCtx && this.audioCtx.state === "suspended") {
+      void this.audioCtx.resume().catch(() => {});
+    }
+  }
+
   public setOnError(cb: (message: string) => void): void {
     this.onErrorCb = cb;
   }
@@ -52,13 +95,19 @@ export class AudioBridge {
       void invokeTauri("set_volume", { volume: v }).catch((e) => console.warn("Rust set_volume:", e));
       return;
     }
-    if (this.bgmEl) this.bgmEl.volume = v;
-    if (this.kicauEl) this.kicauEl.volume = v;
+    if (this.appGain) {
+      this.appGain.gain.value = v;
+    } else {
+      if (this.bgmEl) this.bgmEl.volume = v;
+      if (this.kicauEl) this.kicauEl.volume = v;
+    }
   }
 
   public unlockWebAudio(): void {
     if (this.unlocked || isTauriRuntime()) return;
     this.unlocked = true;
+    this.ensureWebAudioMixer();
+    this.resumeAudioCtx();
     for (const el of [this.bgmEl, this.kicauEl]) {
       if (!el) continue;
       const m = el.muted;
@@ -67,6 +116,53 @@ export class AudioBridge {
         .then(() => { el.pause(); el.currentTime = 0; el.muted = m; })
         .catch(() => { el.muted = m; this.unlocked = false; });
     }
+  }
+
+  public async acquireRecordingAudio(includeMic: boolean): Promise<RecordingAudioHandle> {
+    this.ensureWebAudioMixer();
+    this.resumeAudioCtx();
+
+    let micStream: MediaStream | null = null;
+    let micSource: MediaStreamAudioSourceNode | null = null;
+
+    if (includeMic && typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false,
+        });
+        if (this.audioCtx && this.mixDest) {
+          // Route microphone ONLY to recorder destination (never speakers, avoiding feedback)
+          micSource = this.audioCtx.createMediaStreamSource(micStream);
+          micSource.connect(this.mixDest);
+        }
+      } catch (e) {
+        console.warn("Microphone capture skipped:", e);
+      }
+    }
+
+    const tracks: MediaStreamTrack[] = [];
+    if (this.mixDest) {
+      for (const t of this.mixDest.stream.getAudioTracks()) {
+        tracks.push(t);
+      }
+    } else if (micStream) {
+      for (const t of micStream.getAudioTracks()) {
+        tracks.push(t);
+      }
+    }
+
+    return {
+      tracks,
+      cleanup: () => {
+        if (micSource) {
+          try { micSource.disconnect(); } catch { /* ignore */ }
+        }
+        if (micStream) {
+          micStream.getTracks().forEach((t) => t.stop());
+        }
+      },
+    };
   }
 
   public get isMusicPlaying(): boolean { return this.bgmPlaying; }
@@ -95,8 +191,10 @@ export class AudioBridge {
       }
     }
     if (!this.bgmEl) return false;
+    this.ensureWebAudioMixer();
+    this.resumeAudioCtx();
     try {
-      this.bgmEl.volume = this.volume;
+      if (!this.appGain) this.bgmEl.volume = this.volume;
       this.bgmEl.currentTime = 0;
       await this.bgmEl.play();
       this.bgmPlaying = true;
@@ -130,7 +228,9 @@ export class AudioBridge {
       return;
     }
     if (this.kicauEl) {
-      this.kicauEl.volume = this.volume;
+      this.ensureWebAudioMixer();
+      this.resumeAudioCtx();
+      if (!this.appGain) this.kicauEl.volume = this.volume;
       this.kicauEl.currentTime = 0;
       void this.kicauEl.play().catch((e) => {
         console.warn("Web kicau blocked:", e);
@@ -152,5 +252,9 @@ export class AudioBridge {
   public dispose(): void {
     void this.stopMusic();
     this.stopKicau();
+    if (this.audioCtx) {
+      void this.audioCtx.close().catch(() => {});
+      this.audioCtx = null;
+    }
   }
 }

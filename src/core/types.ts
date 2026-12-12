@@ -93,6 +93,7 @@ export interface AppSettings {
   mirrorVideo: boolean;
   antiPeep: boolean;
   autoPalmPhoto: boolean;
+  recordMic: boolean;
   colorFilter: ColorFilterMode;
   volumePct: number;
   cameraDeviceId: string;

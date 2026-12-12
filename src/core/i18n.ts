@@ -64,6 +64,7 @@ export interface I18nStrings {
   switchMirror: string;
   switchAntiPeep: string;
   switchAutoPalmPhoto: string;
+  switchRecordMic: string;
   switchCrownLove: string;
   switchCrownCheeky: string;
   fingerTitle: string;
@@ -167,6 +168,7 @@ const ID: I18nStrings = {
   switchMirror: "Mirror Kamera",
   switchAntiPeep: "Auto Anti-Intip (>1 Wajah)",
   switchAutoPalmPhoto: "Foto Otomatis (5 Jari 2s)",
+  switchRecordMic: "Rekam Suara Mikrofon",
   switchCrownLove: "Mahkota Love Halo",
   switchCrownCheeky: "Mahkota Cheeky Halo",
   fingerTitle: "Diagnostik Jari Real-Time",
@@ -302,6 +304,7 @@ const EN: I18nStrings = {
   switchMirror: "Mirror Camera",
   switchAntiPeep: "Auto Anti-Peep (>1 Face)",
   switchAutoPalmPhoto: "Auto Photo (5 Fingers 2s)",
+  switchRecordMic: "Record Microphone Audio",
   switchCrownLove: "Love Halo Crown",
   switchCrownCheeky: "Cheeky Halo Crown",
   fingerTitle: "Real-Time Finger Diagnostics",

@@ -113,5 +113,6 @@ describe("smoothing and stabilization", () => {
     expect(s.blurMode).toBe("full");
     expect(s.mirrorVideo).toBe(true);
     expect(s.autoPalmPhoto).toBe(true);
+    expect(s.recordMic).toBe(true);
   });
 });
