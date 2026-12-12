@@ -89,11 +89,13 @@ const volumeTitle = el<HTMLLabelElement>("label-volume-title");
 const checkSkeleton = el<HTMLInputElement>("check-skeleton");
 const checkMirror = el<HTMLInputElement>("check-mirror");
 const checkAntiPeep = el<HTMLInputElement>("check-anti-peep");
+const checkAutoPalm = el<HTMLInputElement>("check-auto-palm");
 const checkCrown = el<HTMLInputElement>("check-crown");
 const checkCheeky = el<HTMLInputElement>("check-cheeky");
 const labelSkeleton = el<HTMLLabelElement>("label-skeleton");
 const labelMirror = el<HTMLLabelElement>("label-mirror");
 const labelAntiPeep = el<HTMLLabelElement>("label-anti-peep");
+const labelAutoPalm = el<HTMLLabelElement>("label-auto-palm");
 const labelCrown = el<HTMLLabelElement>("label-crown");
 const labelCheeky = el<HTMLLabelElement>("label-cheeky");
 
@@ -237,6 +239,7 @@ function applySettingsToControls(): void {
   checkSkeleton.checked = settings.showSkeleton;
   checkMirror.checked = settings.mirrorVideo;
   checkAntiPeep.checked = settings.antiPeep;
+  checkAutoPalm.checked = settings.autoPalmPhoto;
   checkCrown.checked = settings.crownMode === "love";
   checkCheeky.checked = settings.crownMode === "cheeky";
 }
@@ -299,6 +302,7 @@ function applyTranslations(): void {
   labelSkeleton.textContent = s.switchSkeleton;
   labelMirror.textContent = s.switchMirror;
   labelAntiPeep.textContent = s.switchAntiPeep;
+  labelAutoPalm.textContent = s.switchAutoPalmPhoto;
   labelCrown.textContent = s.switchCrownLove;
   labelCheeky.textContent = s.switchCrownCheeky;
 
@@ -725,7 +729,7 @@ function stopCamera(): void {
   updateFingerDiagnosticsUI();
 }
 
-vision.setOnResult((out, inferMs) => {
+vision.setOnResult((out) => {
   if (!isCameraActive) return;
   const now = performance.now();
   latestHands = landmarkSmoother.smooth(out.hands, now);
@@ -734,7 +738,8 @@ vision.setOnResult((out, inferMs) => {
   const res = evaluateGestures(latestHands, faceTracker.getTracks(), scubaWaveState, ar);
   scubaWaveState = res.nextScubaState;
   latestGestures = res.gestures;
-  latestStable = gestureStabilizer.update(res.gestures, now);
+  const palmCenter = latestHands[0]?.landmarks[9] ?? null;
+  latestStable = gestureStabilizer.update(res.gestures, now, palmCenter, settings.autoPalmPhoto);
 
   if (latestStable.okCycleTriggered) {
     const idx = FILTER_CYCLE.indexOf(settings.colorFilter);
@@ -751,8 +756,8 @@ vision.setOnResult((out, inferMs) => {
   }
 
   updateFingerDiagnosticsUI();
-  const adaptiveGap = vision.mode === "worker" ? Math.max(24, Math.min(50, Math.round(inferMs * 1.1))) : VISION_MIN_GAP_MS;
-  nextDetectTime = now + adaptiveGap;
+  // In Worker mode, zero artificial sleep keeps skeleton responsive as soon as worker finishes
+  nextDetectTime = now + (vision.mode === "worker" ? 6 : VISION_MIN_GAP_MS);
 });
 
 function processNextFrame(now: number): void {
@@ -779,30 +784,48 @@ function processNextFrame(now: number): void {
 
   const w = canvas.width, h = canvas.height;
   if (latestGestures.heartSpawns.length > 0) {
-    if (now - lastHeartParticleTime >= 120) {
+    if (now - lastHeartParticleTime >= 70) {
       lastHeartParticleTime = now;
       for (const pt of latestGestures.heartSpawns) {
-        if (particles.count < 22) particles.spawn(toScreenX(pt.x, w, settings.mirrorVideo), pt.y * h, HEART_EMOJIS);
+        const sx = toScreenX(pt.x, w, settings.mirrorVideo);
+        const sy = pt.y * h;
+        for (let k = 0; k < 3; k++) {
+          if (particles.count < 78) {
+            particles.spawn(sx + (Math.random() - 0.5) * 44, sy + (Math.random() - 0.5) * 24, HEART_EMOJIS);
+          }
+        }
       }
     }
     latestGestures.heartSpawns = [];
   }
 
   if (latestGestures.cheekySpawns.length > 0) {
-    if (now - lastCheekyParticleTime >= 120) {
+    if (now - lastCheekyParticleTime >= 70) {
       lastCheekyParticleTime = now;
       for (const pt of latestGestures.cheekySpawns) {
-        if (particles.count < 22) particles.spawn(toScreenX(pt.x, w, settings.mirrorVideo), pt.y * h, CHEEKY_EMOJIS);
+        const sx = toScreenX(pt.x, w, settings.mirrorVideo);
+        const sy = pt.y * h;
+        for (let k = 0; k < 3; k++) {
+          if (particles.count < 78) {
+            particles.spawn(sx + (Math.random() - 0.5) * 44, sy + (Math.random() - 0.5) * 24, CHEEKY_EMOJIS);
+          }
+        }
       }
     }
     latestGestures.cheekySpawns = [];
   }
 
   if (latestGestures.thumbsUpSpawns.length > 0) {
-    if (now - lastThumbsParticleTime >= 150) {
+    if (now - lastThumbsParticleTime >= 75) {
       lastThumbsParticleTime = now;
       for (const pt of latestGestures.thumbsUpSpawns) {
-        if (particles.count < 22) particles.spawn(toScreenX(pt.x, w, settings.mirrorVideo), pt.y * h, THUMBS_UP_EMOJIS);
+        const sx = toScreenX(pt.x, w, settings.mirrorVideo);
+        const sy = pt.y * h;
+        for (let k = 0; k < 3; k++) {
+          if (particles.count < 78) {
+            particles.spawn(sx + (Math.random() - 0.5) * 44, sy + (Math.random() - 0.5) * 24, THUMBS_UP_EMOJIS);
+          }
+        }
       }
     }
     latestGestures.thumbsUpSpawns = [];
@@ -810,10 +833,10 @@ function processNextFrame(now: number): void {
 
   if (settings.crownMode !== "none" && faces.length > 0) {
     crownAngle += CROWN_ANGULAR_SPEED * (dtMs / 1000);
-    if (Math.random() < 0.04 && particles.count < 16) {
+    if (Math.random() < 0.14 && particles.count < 65) {
       particles.spawn(
         Math.random() * w,
-        Math.random() * h * 0.7,
+        Math.random() * h * 0.72,
         settings.crownMode === "cheeky" ? CHEEKY_CROWN_EMOJIS : HEART_EMOJIS
       );
     }
@@ -958,6 +981,11 @@ checkMirror.addEventListener("change", () => {
 
 checkAntiPeep.addEventListener("change", () => {
   settings.antiPeep = checkAntiPeep.checked;
+  saveSettings(settings);
+});
+
+checkAutoPalm.addEventListener("change", () => {
+  settings.autoPalmPhoto = checkAutoPalm.checked;
   saveSettings(settings);
 });
 

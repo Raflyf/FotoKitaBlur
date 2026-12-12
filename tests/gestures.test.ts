@@ -86,9 +86,17 @@ describe("gestures", () => {
     expect(isFingerHeart({ landmarks: tallMiddle }, 1)).toBe(false);
   });
 
-  it("rejects closed fist and pointing index as finger heart", () => {
+  it("rejects closed fist, relaxed half-curled hand, and pointing index as finger heart", () => {
     const fist = makeBaseHand();
     expect(isFingerHeart({ landmarks: fist }, 1)).toBe(false);
+
+    // Relaxed half-curled hand where thumb sits near curled index PIP/tip
+    const relaxed = makeBaseHand();
+    relaxed[3] = { x: 0.44, y: 0.60 }; relaxed[4] = { x: 0.45, y: 0.58 };
+    relaxed[6] = { x: 0.45, y: 0.56 }; relaxed[7] = { x: 0.46, y: 0.59 }; relaxed[8] = { x: 0.46, y: 0.62 };
+    relaxed[10] = { x: 0.50, y: 0.56 }; relaxed[11] = { x: 0.50, y: 0.60 }; relaxed[12] = { x: 0.50, y: 0.63 };
+    expect(isFingerHeart({ landmarks: relaxed }, 1)).toBe(false);
+
     const point = makeBaseHand();
     point[6] = { x: 0.45, y: 0.50 }; point[7] = { x: 0.45, y: 0.40 }; point[8] = { x: 0.45, y: 0.30 };
     expect(isFingerHeart({ landmarks: point }, 1)).toBe(false);

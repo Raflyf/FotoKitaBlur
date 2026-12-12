@@ -155,7 +155,7 @@ export class VisionClient {
 
     const vw = video.videoWidth;
     const vh = video.videoHeight;
-    const targetW = Math.min(640, vw);
+    const targetW = Math.min(448, vw);
     const targetH = Math.max(1, Math.round((vh * targetW) / vw));
 
     if (this.captureCanvas && this.captureCtx) {

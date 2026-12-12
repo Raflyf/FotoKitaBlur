@@ -25,9 +25,9 @@ export class OneEuroFilter {
   private lastTimeMs: number | null = null;
 
   constructor(
-    private minCutoff = 1.6,
-    private beta = 0.08,
-    private dCutoff = 1.0
+    private minCutoff = 3.5,
+    private beta = 0.55,
+    private dCutoff = 1.2
   ) {}
 
   private alpha(cutoff: number, dtSec: number): number {
@@ -68,9 +68,9 @@ interface HandFilterSlot {
 
 function makeTriplet(): LandmarkTripletFilter {
   return {
-    x: new OneEuroFilter(1.8, 0.12, 1.0),
-    y: new OneEuroFilter(1.8, 0.12, 1.0),
-    z: new OneEuroFilter(1.4, 0.08, 1.0),
+    x: new OneEuroFilter(3.5, 0.55, 1.2),
+    y: new OneEuroFilter(3.5, 0.55, 1.2),
+    z: new OneEuroFilter(2.4, 0.35, 1.0),
   };
 }
 
@@ -101,7 +101,7 @@ export class HandLandmarkSmoother {
     }
 
     let bestSlot: HandFilterSlot | null = null;
-    let bestDist = 0.25;
+    let bestDist = 0.28;
     for (const s of this.slots) {
       if (usedKeys.has(s.key)) continue;
       const d = Math.hypot(s.lastWrist.x - wrist.x, s.lastWrist.y - wrist.y);
@@ -164,6 +164,7 @@ export class HandLandmarkSmoother {
         worldLandmarks: smoothed3D,
         handedness: hand.handedness,
         score: hand.score,
+        mlGestures: hand.mlGestures,
       });
     }
 
@@ -189,19 +190,44 @@ export interface StabilizedGestures {
   openPalmTriggered: boolean;
 }
 
-const HOLD_LIMITS = {
-  peace: 16,
-  scubacat: 30,
-  fingerHeart: 7,
-  twoHandHeart: 7,
-  middleFinger: 7,
-  openPalm: 4,
-  okSign: 4,
-  thumbsUp: 6,
+// Time-based hysteresis in milliseconds so behavior stays identical across slow/fast inference FPS
+const HOLD_DURATION_MS = {
+  peace: 280,
+  scubacat: 550,
+  fingerHeart: 160,
+  twoHandHeart: 160,
+  middleFinger: 160,
+  openPalm: 120,
+  okSign: 120,
+  thumbsUp: 160,
 } as const;
 
+const CONFIRM_FRAMES: Record<keyof typeof HOLD_DURATION_MS, number> = {
+  peace: 1,
+  scubacat: 1,
+  fingerHeart: 2,
+  twoHandHeart: 2,
+  middleFinger: 2,
+  openPalm: 2,
+  okSign: 2,
+  thumbsUp: 2,
+};
+
+const OPEN_PALM_HOLD_MS = 1800;
+const OPEN_PALM_SHOW_PROGRESS_MS = 450;
+
 export class GestureStabilizer {
-  private holds = {
+  private holdUntilMs: Record<keyof typeof HOLD_DURATION_MS, number> = {
+    peace: -Infinity,
+    scubacat: -Infinity,
+    fingerHeart: -Infinity,
+    twoHandHeart: -Infinity,
+    middleFinger: -Infinity,
+    openPalm: -Infinity,
+    okSign: -Infinity,
+    thumbsUp: -Infinity,
+  };
+  private confirmCounts: Record<keyof typeof HOLD_DURATION_MS, number> = {
     peace: 0,
     scubacat: 0,
     fingerHeart: 0,
@@ -212,17 +238,26 @@ export class GestureStabilizer {
     thumbsUp: 0,
   };
   private okConfirmCount = 0;
-  private lastOkCycleAt = 0;
+  private lastOkCycleAt = -Infinity;
   private openPalmSinceMs: number | null = null;
-  private lastOpenPalmTriggerAt = 0;
+  private lastOpenPalmTriggerAt = -Infinity;
+  private lastPalmCenter: { x: number; y: number } | null = null;
 
-  public update(raw: GestureFrameResult, nowMs: number): StabilizedGestures {
-    const keys = Object.keys(HOLD_LIMITS) as (keyof typeof HOLD_LIMITS)[];
+  public update(
+    raw: GestureFrameResult,
+    nowMs: number,
+    palmCenter?: { x: number; y: number } | null,
+    autoPalmEnabled = true
+  ): StabilizedGestures {
+    const keys = Object.keys(HOLD_DURATION_MS) as (keyof typeof HOLD_DURATION_MS)[];
     for (const k of keys) {
       if (raw[k]) {
-        this.holds[k] = HOLD_LIMITS[k];
-      } else if (this.holds[k] > 0) {
-        this.holds[k]--;
+        this.confirmCounts[k]++;
+        if (this.confirmCounts[k] >= CONFIRM_FRAMES[k]) {
+          this.holdUntilMs[k] = nowMs + HOLD_DURATION_MS[k];
+        }
+      } else {
+        this.confirmCounts[k] = 0;
       }
     }
 
@@ -239,13 +274,23 @@ export class GestureStabilizer {
 
     let openPalmHoldProgress = 0;
     let openPalmTriggered = false;
-    if (raw.openPalm && nowMs - this.lastOpenPalmTriggerAt >= 3500) {
-      if (this.openPalmSinceMs === null) {
+    if (autoPalmEnabled && raw.openPalm && nowMs - this.lastOpenPalmTriggerAt >= 4000) {
+      // Require steady open palm; reset hold if hand moves quickly across frame
+      let movedTooFast = false;
+      if (palmCenter && this.lastPalmCenter) {
+        const delta = Math.hypot(palmCenter.x - this.lastPalmCenter.x, palmCenter.y - this.lastPalmCenter.y);
+        if (delta > 0.04) movedTooFast = true;
+      }
+      this.lastPalmCenter = palmCenter ? { ...palmCenter } : null;
+
+      if (movedTooFast || this.openPalmSinceMs === null) {
         this.openPalmSinceMs = nowMs;
       }
       const held = nowMs - this.openPalmSinceMs;
-      openPalmHoldProgress = Math.min(1, held / 900);
-      if (held >= 900) {
+      if (held >= OPEN_PALM_SHOW_PROGRESS_MS) {
+        openPalmHoldProgress = Math.min(1, (held - OPEN_PALM_SHOW_PROGRESS_MS) / (OPEN_PALM_HOLD_MS - OPEN_PALM_SHOW_PROGRESS_MS));
+      }
+      if (held >= OPEN_PALM_HOLD_MS) {
         openPalmTriggered = true;
         this.lastOpenPalmTriggerAt = nowMs;
         this.openPalmSinceMs = null;
@@ -253,17 +298,18 @@ export class GestureStabilizer {
       }
     } else {
       this.openPalmSinceMs = null;
+      this.lastPalmCenter = null;
     }
 
     return {
-      peace: this.holds.peace > 0,
-      scubacat: this.holds.scubacat > 0,
-      fingerHeart: this.holds.fingerHeart > 0,
-      twoHandHeart: this.holds.twoHandHeart > 0,
-      middleFinger: this.holds.middleFinger > 0,
-      openPalm: this.holds.openPalm > 0,
-      okSign: this.holds.okSign > 0,
-      thumbsUp: this.holds.thumbsUp > 0,
+      peace: nowMs <= this.holdUntilMs.peace,
+      scubacat: nowMs <= this.holdUntilMs.scubacat,
+      fingerHeart: nowMs <= this.holdUntilMs.fingerHeart,
+      twoHandHeart: nowMs <= this.holdUntilMs.twoHandHeart,
+      middleFinger: nowMs <= this.holdUntilMs.middleFinger,
+      openPalm: nowMs <= this.holdUntilMs.openPalm,
+      okSign: nowMs <= this.holdUntilMs.okSign,
+      thumbsUp: nowMs <= this.holdUntilMs.thumbsUp,
       okCycleTriggered,
       openPalmHoldProgress,
       openPalmTriggered,
@@ -271,10 +317,12 @@ export class GestureStabilizer {
   }
 
   public reset(): void {
-    for (const k of Object.keys(this.holds) as (keyof typeof this.holds)[]) {
-      this.holds[k] = 0;
+    for (const k of Object.keys(this.holdUntilMs) as (keyof typeof this.holdUntilMs)[]) {
+      this.holdUntilMs[k] = -Infinity;
+      this.confirmCounts[k] = 0;
     }
     this.okConfirmCount = 0;
     this.openPalmSinceMs = null;
+    this.lastPalmCenter = null;
   }
 }

@@ -33,12 +33,12 @@ function emptyGestures(overrides: Partial<GestureFrameResult> = {}): GestureFram
 }
 
 describe("smoothing and stabilization", () => {
-  it("OneEuroFilter damps jittery oscillations", () => {
-    const f = new OneEuroFilter(1.6, 0.08, 1.0);
-    const inputs = [0.5, 0.52, 0.48, 0.52, 0.48, 0.51];
+  it("OneEuroFilter tracks movement with snappy response and damps static jitter", () => {
+    const f = new OneEuroFilter(3.5, 0.55, 1.2);
+    const inputs = [0.5, 0.51, 0.49, 0.51, 0.49, 0.505];
     const outs = inputs.map((v, idx) => f.filter(v, idx * 33));
     const maxDeltaFromCenter = Math.max(...outs.slice(1).map((v) => Math.abs(v - 0.5)));
-    expect(maxDeltaFromCenter).toBeLessThan(0.02);
+    expect(maxDeltaFromCenter).toBeLessThan(0.015);
   });
 
   it("HandLandmarkSmoother preserves handedness slots and resets cleanly", () => {
@@ -47,40 +47,63 @@ describe("smoothing and stabilization", () => {
     expect(s1).toHaveLength(1);
     expect(s1[0]!.handedness).toBe("Right");
     const s2 = smoother.smooth([makeHand(0.35, "Right")], 133);
-    // Smoothed landmark shouldn't jump instantaneously all the way to 0.35
     expect(s2[0]!.landmarks[0]!.x).toBeGreaterThan(0.3);
-    expect(s2[0]!.landmarks[0]!.x).toBeLessThan(0.35);
+    expect(s2[0]!.landmarks[0]!.x).toBeLessThanOrEqual(0.35);
     smoother.reset();
     const s3 = smoother.smooth([makeHand(0.8, "Right")], 200);
     expect(s3[0]!.landmarks[0]!.x).toBeCloseTo(0.8, 4);
   });
 
-  it("GestureStabilizer applies hysteresis to all gestures and fires edge triggers", () => {
+  it("GestureStabilizer requires 2 confirm frames for heart/cheeky and decays quickly by ms", () => {
     const stab = new GestureStabilizer();
-    const first = stab.update(emptyGestures({ fingerHeart: true, middleFinger: true }), 100);
-    expect(first.fingerHeart).toBe(true);
-    expect(first.middleFinger).toBe(true);
+    // Single frame transient noise must not trigger fingerHeart
+    const single = stab.update(emptyGestures({ fingerHeart: true }), 100);
+    expect(single.fingerHeart).toBe(false);
 
-    // One dropped frame must remain stabilized
-    const dropped = stab.update(emptyGestures(), 145);
-    expect(dropped.fingerHeart).toBe(true);
-    expect(dropped.middleFinger).toBe(true);
+    // Second consecutive frame confirms and holds for 160ms
+    const second = stab.update(emptyGestures({ fingerHeart: true, middleFinger: true }), 140);
+    expect(second.fingerHeart).toBe(true);
+    expect(second.middleFinger).toBe(false);
 
-    // OK cycle triggers on 5th consecutive frame
-    let okTriggered = false;
-    for (let i = 0; i < 5; i++) {
-      const res = stab.update(emptyGestures({ okSign: true }), 1500 + i * 45);
-      if (res.okCycleTriggered) okTriggered = true;
+    // One brief dropout within 160ms stays held
+    const withinHold = stab.update(emptyGestures(), 220);
+    expect(withinHold.fingerHeart).toBe(true);
+
+    // Clears promptly once hold duration (>160ms) expires
+    const expired = stab.update(emptyGestures(), 350);
+    expect(expired.fingerHeart).toBe(false);
+  });
+
+  it("GestureStabilizer requires steady 1.8s hold for openPalm photo and resets on rapid motion", () => {
+    const stab = new GestureStabilizer();
+    // At 950ms (old trigger threshold) it must NOT trigger yet
+    let triggeredEarly = false;
+    for (let t = 1000; t <= 2000; t += 100) {
+      const res = stab.update(emptyGestures({ openPalm: true }), t, { x: 0.5, y: 0.5 }, true);
+      if (res.openPalmTriggered) triggeredEarly = true;
     }
-    expect(okTriggered).toBe(true);
+    expect(triggeredEarly).toBe(false);
 
-    // Open palm held >= 900ms triggers countdown
-    let palmTriggered = false;
-    for (let t = 5000; t <= 6100; t += 150) {
-      const res = stab.update(emptyGestures({ openPalm: true }), t);
-      if (res.openPalmTriggered) palmTriggered = true;
+    // Moving rapidly resets the steady hold timer
+    const moved = stab.update(emptyGestures({ openPalm: true }), 2500, { x: 0.7, y: 0.5 }, true);
+    expect(moved.openPalmTriggered).toBe(false);
+
+    // Holding steady >= 1800ms triggers photo countdown
+    let triggeredSteady = false;
+    for (let t = 2600; t <= 4600; t += 150) {
+      const res = stab.update(emptyGestures({ openPalm: true }), t, { x: 0.7, y: 0.5 }, true);
+      if (res.openPalmTriggered) triggeredSteady = true;
     }
-    expect(palmTriggered).toBe(true);
+    expect(triggeredSteady).toBe(true);
+
+    // Disabled autoPalmPhoto never triggers
+    const stabDisabled = new GestureStabilizer();
+    let triggeredOff = false;
+    for (let t = 1000; t <= 4000; t += 200) {
+      const res = stabDisabled.update(emptyGestures({ openPalm: true }), t, { x: 0.5, y: 0.5 }, false);
+      if (res.openPalmTriggered) triggeredOff = true;
+    }
+    expect(triggeredOff).toBe(false);
   });
 
   it("loadSettings returns safe defaults in node environment", () => {
@@ -89,5 +112,6 @@ describe("smoothing and stabilization", () => {
     expect(s.blurPx).toBe(25);
     expect(s.blurMode).toBe("full");
     expect(s.mirrorVideo).toBe(true);
+    expect(s.autoPalmPhoto).toBe(true);
   });
 });

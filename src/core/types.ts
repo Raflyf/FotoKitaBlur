@@ -92,6 +92,7 @@ export interface AppSettings {
   crownMode: CrownMode;
   mirrorVideo: boolean;
   antiPeep: boolean;
+  autoPalmPhoto: boolean;
   colorFilter: ColorFilterMode;
   volumePct: number;
   cameraDeviceId: string;

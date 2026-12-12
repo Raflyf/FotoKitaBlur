@@ -1,5 +1,5 @@
 const EMOJI_FONT = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
-const MAX_PARTICLES = 30;
+const MAX_PARTICLES = 90;
 const MAX_SPRITE_CACHE = 96;
 
 export const HEART_EMOJIS = [
@@ -81,14 +81,14 @@ export class ParticleSystem {
     const emoji = pool[Math.floor(Math.random() * pool.length)]!;
     this.items.push({
       x, y, emoji,
-      size: Math.round(Math.random() * 8 + 26),
+      size: Math.round(Math.random() * 16 + 28),
       opacity: 1.0,
-      fadeRate: Math.random() * 0.024 + 0.022,
-      vx: (Math.random() - 0.5) * 3.6,
-      vy: -(Math.random() * 3.4 + 2.4),
-      rotation: (Math.random() - 0.5) * 0.4,
-      angularVel: (Math.random() - 0.5) * 0.05,
-      scale: 0.5,
+      fadeRate: Math.random() * 0.011 + 0.011,
+      vx: (Math.random() - 0.5) * 6.4,
+      vy: -(Math.random() * 3.8 + 2.8),
+      rotation: (Math.random() - 0.5) * 0.5,
+      angularVel: (Math.random() - 0.5) * 0.06,
+      scale: 0.45,
     });
   }
 

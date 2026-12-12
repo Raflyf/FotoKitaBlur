@@ -27,7 +27,7 @@ export class VisionEngine {
   private faceCounter = 0;
   private lastTsMs = 0;
   private ready = false;
-  private readonly faceStride = 3;
+  private readonly faceStride = 5;
   private inferCanvas: HTMLCanvasElement | null = null;
   private inferCtx: CanvasRenderingContext2D | null = null;
   private cachedModuleFactory: unknown = null;

@@ -26,7 +26,7 @@ Versi 2.0 dibangun ulang menggunakan TypeScript, Vite, MediaPipe Tasks Vision `1
 | Love Dua Tangan | Satukan kedua ujung telunjuk di atas dan ibu jari di bawah membentuk hati | Partikel hati besar di tengah tangan |
 | Jari Tengah | Angkat jari tengah tegak, tekuk telunjuk, manis, dan kelingking | Partikel cheeky (tidak memblokir Peace di tangan lain) |
 | Tutup Hidung & Melambai | Dekatkan satu tangan ke area hidung sambil melambaikan tangan lain di samping | Overlay GIF Scuba Cat + audio loop Kicau Mania |
-| Telapak Terbuka (5 Jari) | Buka kelima jari ke kamera dan tahan ~1 detik | Memicu countdown foto 3-2-1 otomatis |
+| Telapak Terbuka (5 Jari) | Buka kelima jari stabil menghadap kamera selama ~1.8 detik | Memicu countdown foto 3-2-1 otomatis |
 | Gestur OK | Tempelkan ujung jempol & telunjuk melingkar, luruskan 3 jari lain | Mengganti filter warna kanvas secara siklis |
 | Jempol Ke Atas | Acungkan ibu jari ke atas dengan empat jari lain tertekuk | Semburan partikel bintang & jempol |
 

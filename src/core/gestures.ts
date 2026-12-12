@@ -157,8 +157,13 @@ export function computeFingerHeartScore(hand: HandInput, ar = 1): number {
   const palm = getDist(hand, 0, 9, ar);
   if (palm < minPalmFor(hand)) return 0;
 
-  // Negative ML guards against conflicting clear poses
-  if (getMlScore(hand, "Closed_Fist") >= 0.75 || getMlScore(hand, "Pointing_Up") >= 0.75 || getMlScore(hand, "Victory") >= 0.65) {
+  // Negative ML guards against relaxed/closed fists, open hands, pointing, and victory
+  if (
+    getMlScore(hand, "Closed_Fist") >= 0.45 ||
+    getMlScore(hand, "Pointing_Up") >= 0.65 ||
+    getMlScore(hand, "Victory") >= 0.55 ||
+    getMlScore(hand, "Open_Palm") >= 0.45
+  ) {
     return 0;
   }
   if (!isFingerFolded(hand, 13, 14, 16, ar) || !isFingerFolded(hand, 17, 18, 20, ar)) return 0;
@@ -167,11 +172,14 @@ export function computeFingerHeartScore(hand: HandInput, ar = 1): number {
   const tDist = getDist(hand, 4, 0, ar);
   const mDist = getDist(hand, 12, 0, ar);
   const iReach = getDist(hand, 8, 5, ar);
-  if (iDist < palm * 0.85 || tDist < palm * 0.76 || iReach < palm * 0.42) return 0;
+  // Real Korean finger heart raises index & thumb well past the curled finger block
+  if (iDist < palm * 1.08 || tDist < palm * 0.90 || iReach < palm * 0.54) return 0;
+  if (getDist(hand, 8, 9, ar) < palm * 0.45) return 0;
+  if (getCos(hand, 5, 6, 8, ar) < 0.20) return 0;
 
   const tipDist = getDist(hand, 4, 8, ar);
   const dipDist = getDist(hand, 4, 7, ar);
-  const tightlyPinched = tipDist < palm * 0.45 || dipDist < palm * 0.38;
+  const tightlyPinched = tipDist < palm * 0.38 || dipDist < palm * 0.34;
 
   const middleFolded = isFingerFolded(hand, 9, 10, 12, ar);
   if (!middleFolded) {
@@ -179,7 +187,7 @@ export function computeFingerHeartScore(hand: HandInput, ar = 1): number {
     if (!tightlyPinched || middleClearlyUp) return 0;
   }
 
-  const minRatio = tightlyPinched ? 0.94 : 1.02;
+  const minRatio = tightlyPinched ? 1.10 : 1.16;
   if (mDist > 1e-4 && iDist / mDist < minRatio) return 0;
 
   let thumbAhead = 0;
@@ -194,7 +202,7 @@ export function computeFingerHeartScore(hand: HandInput, ar = 1): number {
     const tx = (l[4]!.x - l[6]!.x) * ar, ty = l[4]!.y - l[6]!.y;
     thumbAhead = (tx * ax + ty * ay) / (palm * palm);
   }
-  if (thumbAhead < -0.40) return 0;
+  if (thumbAhead < -0.35) return 0;
 
   const l = hand.landmarks;
   const crossed =
@@ -202,17 +210,18 @@ export function computeFingerHeartScore(hand: HandInput, ar = 1): number {
     segmentsIntersect(l[2]!, l[4]!, l[6]!, l[8]!) ||
     segmentsIntersect(l[3]!, l[4]!, l[5]!, l[8]!);
 
-  if (!tightlyPinched && (tipDist > palm * 0.78 || !crossed)) return 0;
+  if (!tightlyPinched && (tipDist > palm * 0.65 || !crossed)) return 0;
 
-  // Soft logistic-like score combining pinch proximity, extension balance, and crossing
-  const pinchScore = Math.max(smoothstepDown(tipDist / palm, 0.22, 0.78), smoothstepDown(dipDist / palm, 0.18, 0.60));
-  const crossBonus = crossed ? 0.22 : 0;
+  // Soft score requiring genuine pinch/cross + extended index reach
+  const pinchScore = Math.max(smoothstepDown(tipDist / palm, 0.16, 0.55), smoothstepDown(dipDist / palm, 0.14, 0.46));
+  const reachScore = clamp01((iDist / palm - 1.08) / 0.55);
+  const crossBonus = crossed ? 0.25 : 0;
   const middlePenalty = middleFolded ? 0 : 0.12;
-  return clamp01(0.55 + pinchScore * 0.35 + crossBonus - middlePenalty);
+  return clamp01(0.32 + pinchScore * 0.40 + reachScore * 0.18 + crossBonus - middlePenalty);
 }
 
 export function isFingerHeart(hand: HandInput, ar = 1): boolean {
-  return computeFingerHeartScore(hand, ar) >= 0.50;
+  return computeFingerHeartScore(hand, ar) >= 0.62;
 }
 
 export function isTwoHandHeart(h1: HandInput, h2: HandInput, ar = 1): Point2D | null {
@@ -240,17 +249,13 @@ export function isOpenPalm(hand: HandInput, ar = 1): boolean {
   const palm = getDist(hand, 0, 9, ar);
   if (palm < minPalmFor(hand)) return false;
 
-  const mlOpen = getMlScore(hand, "Open_Palm");
   const f = getFingerStates(hand, ar);
-  if (mlOpen >= 0.62 && f.index && f.middle && f.ring && f.pinky) {
-    return true;
-  }
-
   if (!(f.thumb && f.index && f.middle && f.ring && f.pinky)) return false;
   return (
-    getDist(hand, 8, 12, ar) > palm * 0.16 &&
-    getDist(hand, 12, 16, ar) > palm * 0.14 &&
-    getDist(hand, 16, 20, ar) > palm * 0.12
+    getDist(hand, 4, 8, ar) > palm * 0.50 &&
+    getDist(hand, 8, 12, ar) > palm * 0.18 &&
+    getDist(hand, 12, 16, ar) > palm * 0.15 &&
+    getDist(hand, 16, 20, ar) > palm * 0.13
   );
 }
 

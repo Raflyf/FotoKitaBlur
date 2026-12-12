@@ -63,6 +63,7 @@ export interface I18nStrings {
   switchSkeleton: string;
   switchMirror: string;
   switchAntiPeep: string;
+  switchAutoPalmPhoto: string;
   switchCrownLove: string;
   switchCrownCheeky: string;
   fingerTitle: string;
@@ -165,6 +166,7 @@ const ID: I18nStrings = {
   switchSkeleton: "Kerangka Tangan",
   switchMirror: "Mirror Kamera",
   switchAntiPeep: "Auto Anti-Intip (>1 Wajah)",
+  switchAutoPalmPhoto: "Foto Otomatis (5 Jari 2s)",
   switchCrownLove: "Mahkota Love Halo",
   switchCrownCheeky: "Mahkota Cheeky Halo",
   fingerTitle: "Diagnostik Jari Real-Time",
@@ -208,7 +210,7 @@ const ID: I18nStrings = {
     },
     openPalm: {
       name: "Telapak Terbuka (5 Jari)",
-      desc: "Buka kelima jari menghadap kamera dan tahan sekitar 1 detik.",
+      desc: "Buka kelima jari stabil menghadap kamera selama ~1.8 detik.",
       effect: "Efek: Timer Foto 3-2-1 Otomatis",
     },
     okSign: {
@@ -299,6 +301,7 @@ const EN: I18nStrings = {
   switchSkeleton: "Hand Skeleton",
   switchMirror: "Mirror Camera",
   switchAntiPeep: "Auto Anti-Peep (>1 Face)",
+  switchAutoPalmPhoto: "Auto Photo (5 Fingers 2s)",
   switchCrownLove: "Love Halo Crown",
   switchCrownCheeky: "Cheeky Halo Crown",
   fingerTitle: "Real-Time Finger Diagnostics",
@@ -342,7 +345,7 @@ const EN: I18nStrings = {
     },
     openPalm: {
       name: "Open Palm (5 Fingers)",
-      desc: "Hold all five fingers open toward the camera for ~1 second.",
+      desc: "Hold all five fingers steady toward the camera for ~1.8 seconds.",
       effect: "Effect: Automatic 3-2-1 photo timer",
     },
     okSign: {

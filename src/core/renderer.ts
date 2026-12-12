@@ -120,30 +120,58 @@ export class SceneRenderer {
       return;
     }
 
-    const div = Math.max(3, Math.min(22, Math.round(opts.blurPx / 3)));
-    const w1 = Math.max(32, Math.round(w / 2));
-    const h1 = Math.max(24, Math.round(h / 2));
-    const w2 = Math.max(12, Math.round(w / div));
-    const h2 = Math.max(9, Math.round(h / div));
+    // Keep offscreen surface >= 180px wide so upscaling never turns blocky, then run padded Gaussian filter
+    const bw = Math.max(180, Math.round(w / 2.5));
+    const bh = Math.max(135, Math.round((bw * h) / Math.max(1, w)));
+    const scaledBlur = Math.max(2, Math.round((opts.blurPx * bw) / Math.max(1, w)));
+    const pad = Math.min(48, Math.max(6, Math.ceil(scaledBlur * 2)));
 
-    ensureSize(this.blurA, w1, h1);
-    ensureSize(this.blurB, w2, h2);
+    ensureSize(this.blurA, bw + pad * 2, bh + pad * 2);
+    ensureSize(this.blurB, bw, bh);
 
-    this.blurA.ctx.imageSmoothingEnabled = true;
-    this.blurA.ctx.imageSmoothingQuality = "high";
-    this.drawVideoFrame(this.blurA.ctx, video, w1, h1, opts.mirror, opts.colorFilter);
+    const aCtx = this.blurA.ctx;
+    aCtx.save();
+    aCtx.filter = cssFilterFor(opts.colorFilter);
+    aCtx.imageSmoothingEnabled = true;
+    aCtx.imageSmoothingQuality = "high";
+    if (opts.mirror) {
+      aCtx.translate(pad + bw, pad);
+      aCtx.scale(-1, 1);
+      aCtx.drawImage(video, 0, 0, bw, bh);
+    } else {
+      aCtx.drawImage(video, pad, pad, bw, bh);
+    }
+    aCtx.restore();
 
-    this.blurB.ctx.imageSmoothingEnabled = true;
-    this.blurB.ctx.imageSmoothingQuality = "high";
-    this.blurB.ctx.drawImage(this.blurA.canvas, 0, 0, w2, h2);
+    if (opts.colorFilter === "cyber") {
+      aCtx.save();
+      const grad = aCtx.createLinearGradient(pad, pad, pad + bw, pad + bh);
+      grad.addColorStop(0, "rgba(0, 240, 255, 0.12)");
+      grad.addColorStop(1, "rgba(255, 0, 140, 0.12)");
+      aCtx.globalCompositeOperation = "screen";
+      aCtx.fillStyle = grad;
+      aCtx.fillRect(pad, pad, bw, bh);
+      aCtx.restore();
+    }
 
-    // Intermediate bounce smooths bilinear upscaling without CSS edge bleeding
-    this.blurA.ctx.drawImage(this.blurB.canvas, 0, 0, w1, h1);
+    // Clamp-extend 1px border strips into padding margin to prevent dark border vignette during blur
+    aCtx.drawImage(this.blurA.canvas, pad, pad, bw, 1, pad, 0, bw, pad);
+    aCtx.drawImage(this.blurA.canvas, pad, pad + bh - 1, bw, 1, pad, pad + bh, bw, pad);
+    aCtx.drawImage(this.blurA.canvas, pad, 0, 1, bh + pad * 2, 0, 0, pad, bh + pad * 2);
+    aCtx.drawImage(this.blurA.canvas, pad + bw - 1, 0, 1, bh + pad * 2, pad + bw, 0, pad, bh + pad * 2);
+
+    const bCtx = this.blurB.ctx;
+    bCtx.save();
+    bCtx.imageSmoothingEnabled = true;
+    bCtx.imageSmoothingQuality = "high";
+    bCtx.filter = `blur(${scaledBlur}px)`;
+    bCtx.drawImage(this.blurA.canvas, pad, pad, bw, bh, 0, 0, bw, bh);
+    bCtx.restore();
 
     this.ctx.save();
     this.ctx.imageSmoothingEnabled = true;
     this.ctx.imageSmoothingQuality = "high";
-    this.ctx.drawImage(this.blurA.canvas, 0, 0, w, h);
+    this.ctx.drawImage(this.blurB.canvas, 0, 0, bw, bh, 0, 0, w, h);
     this.ctx.restore();
   }
 
@@ -178,20 +206,27 @@ export class SceneRenderer {
         ctx.drawImage(this.faceScratch.canvas, 0, 0, tw, th, sx, sy, sw, sh);
         ctx.restore();
       } else {
-        const div = Math.max(3, Math.min(18, Math.round(opts.blurPx / 3.5)));
-        const tw = Math.max(4, Math.round(sw / div));
-        const th = Math.max(4, Math.round(sh / div));
-        ensureSize(this.faceScratch, tw, th);
-        ensureSize(this.blurB, Math.max(8, Math.round(sw / 2)), Math.max(8, Math.round(sh / 2)));
+        const bw = Math.max(48, Math.round(sw / 2));
+        const bh = Math.max(48, Math.round(sh / 2));
+        const scaledBlur = Math.max(2, Math.round(opts.blurPx * 0.45));
+        const pad = Math.min(24, Math.max(4, Math.ceil(scaledBlur * 1.5)));
+        ensureSize(this.faceScratch, bw + pad * 2, bh + pad * 2);
+        ensureSize(this.blurB, bw, bh);
 
-        this.blurB.ctx.imageSmoothingEnabled = true;
-        this.blurB.ctx.imageSmoothingQuality = "high";
-        this.blurB.ctx.drawImage(this.canvas, sx, sy, sw, sh, 0, 0, this.blurB.canvas.width, this.blurB.canvas.height);
+        const sCtx = this.faceScratch.ctx;
+        const rx = Math.max(0, sx - pad);
+        const ry = Math.max(0, sy - pad);
+        const rw = Math.min(w - rx, sw + pad * 2);
+        const rh = Math.min(h - ry, sh + pad * 2);
+        sCtx.drawImage(this.canvas, rx, ry, rw, rh, 0, 0, bw + pad * 2, bh + pad * 2);
 
-        this.faceScratch.ctx.imageSmoothingEnabled = true;
-        this.faceScratch.ctx.imageSmoothingQuality = "high";
-        this.faceScratch.ctx.drawImage(this.blurB.canvas, 0, 0, tw, th);
-        this.blurB.ctx.drawImage(this.faceScratch.canvas, 0, 0, this.blurB.canvas.width, this.blurB.canvas.height);
+        const bCtx = this.blurB.ctx;
+        bCtx.save();
+        bCtx.imageSmoothingEnabled = true;
+        bCtx.imageSmoothingQuality = "high";
+        bCtx.filter = `blur(${scaledBlur}px)`;
+        bCtx.drawImage(this.faceScratch.canvas, pad, pad, bw, bh, 0, 0, bw, bh);
+        bCtx.restore();
 
         ctx.save();
         ctx.beginPath();
@@ -199,7 +234,7 @@ export class SceneRenderer {
         ctx.clip();
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(this.blurB.canvas, 0, 0, this.blurB.canvas.width, this.blurB.canvas.height, sx, sy, sw, sh);
+        ctx.drawImage(this.blurB.canvas, 0, 0, bw, bh, sx, sy, sw, sh);
         ctx.restore();
       }
     }
