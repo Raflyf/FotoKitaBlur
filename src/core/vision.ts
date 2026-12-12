@@ -1,9 +1,14 @@
-import { FaceDetector, FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
-import type { HandInput, Handedness, RawFaceBox } from "./types";
+import { FaceDetector, FilesetResolver, GestureRecognizer, type ImageSource } from "@mediapipe/tasks-vision";
+import type { HandInput, Handedness, MlGestureScore, RawFaceBox } from "./types";
 
 export interface VisionOutput {
   hands: HandInput[];
   faces: RawFaceBox[] | null;
+}
+
+export interface VisionInitOptions {
+  baseUrl?: string;
+  useModule?: boolean;
 }
 
 function parseHandedness(label: string | undefined): Handedness {
@@ -11,8 +16,13 @@ function parseHandedness(label: string | undefined): Handedness {
   return "Unknown";
 }
 
+function resolveAsset(baseUrl: string, relPath: string): string {
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  return cleanBase ? `${cleanBase}${relPath}` : relPath;
+}
+
 export class VisionEngine {
-  private handLandmarker: HandLandmarker | null = null;
+  private gestureRecognizer: GestureRecognizer | null = null;
   private faceDetector: FaceDetector | null = null;
   private faceCounter = 0;
   private lastTsMs = 0;
@@ -20,16 +30,36 @@ export class VisionEngine {
   private readonly faceStride = 3;
   private inferCanvas: HTMLCanvasElement | null = null;
   private inferCtx: CanvasRenderingContext2D | null = null;
+  private cachedModuleFactory: unknown = null;
   public delegate: "GPU" | "CPU" = "GPU";
 
   public get isReady(): boolean { return this.ready; }
 
-  public async init(conf: number, onStatus?: (msg: string) => void): Promise<void> {
+  private ensureModuleFactory(): void {
+    if (this.cachedModuleFactory) {
+      (globalThis as Record<string, unknown>).ModuleFactory = this.cachedModuleFactory;
+    }
+  }
+
+  public async init(
+    conf: number,
+    onStatus?: (msg: string) => void,
+    opts?: VisionInitOptions
+  ): Promise<void> {
+    const baseUrl = opts?.baseUrl ?? "";
+    const useModule = opts?.useModule ?? false;
+
     onStatus?.("Memuat MediaPipe WASM lokal...");
-    const vision = await FilesetResolver.forVisionTasks("/wasm");
-    onStatus?.("Memuat Hand Landmarker & Face Detector...");
-    this.handLandmarker = await this.makeHands(vision, conf);
-    this.faceDetector = await this.makeFace(vision, conf);
+    const vision = await FilesetResolver.forVisionTasks(resolveAsset(baseUrl, "/wasm"), useModule);
+    if (useModule) {
+      // Cache default export once because ES module imports don't re-run after MediaPipe clears globalThis.ModuleFactory
+      const mod = (await import(/* @vite-ignore */ vision.wasmLoaderPath)) as { default?: unknown };
+      this.cachedModuleFactory = mod.default ?? (globalThis as Record<string, unknown>).ModuleFactory ?? null;
+    }
+    onStatus?.("Memuat Gesture Recognizer & Face Detector...");
+    this.gestureRecognizer = await this.makeGestureRecognizer(vision, conf, baseUrl);
+    this.faceDetector = await this.makeFaceDetector(vision, conf, baseUrl);
+
     if (typeof document !== "undefined") {
       this.inferCanvas = document.createElement("canvas");
       this.inferCtx = this.inferCanvas.getContext("2d", { alpha: false });
@@ -37,47 +67,65 @@ export class VisionEngine {
     this.ready = true;
   }
 
-  private async makeHands(
+  private async makeGestureRecognizer(
     v: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>,
-    conf: number
-  ): Promise<HandLandmarker> {
+    conf: number,
+    baseUrl: string
+  ): Promise<GestureRecognizer> {
+    const modelPath = resolveAsset(baseUrl, "/models/gesture_recognizer.task");
     for (const del of ["GPU", "CPU"] as const) {
       try {
+        this.ensureModuleFactory();
         this.delegate = del;
-        return await HandLandmarker.createFromOptions(v, {
-          baseOptions: { modelAssetPath: "/models/hand_landmarker.task", delegate: del },
+        return await GestureRecognizer.createFromOptions(v, {
+          baseOptions: { modelAssetPath: modelPath, delegate: del },
           runningMode: "VIDEO",
           numHands: 2,
           minHandDetectionConfidence: conf,
+          minHandPresenceConfidence: conf,
           minTrackingConfidence: conf,
+          cannedGesturesClassifierOptions: { scoreThreshold: 0.25 },
         });
-      } catch { /* fallback */ }
+      } catch { /* fallback to CPU */ }
     }
-    throw new Error("Failed to initialize HandLandmarker");
+    throw new Error("Failed to initialize GestureRecognizer");
   }
 
-  private async makeFace(
+  private async makeFaceDetector(
     v: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>,
-    conf: number
+    conf: number,
+    baseUrl: string
   ): Promise<FaceDetector> {
     const faceConf = Math.max(0.25, Math.min(0.9, conf * 0.9));
-    for (const del of [this.delegate, "CPU"] as const) {
-      try {
-        return await FaceDetector.createFromOptions(v, {
-          baseOptions: { modelAssetPath: "/models/blaze_face_short_range.tflite", delegate: del },
-          runningMode: "VIDEO",
-          minDetectionConfidence: faceConf,
-        });
-      } catch { /* fallback */ }
+    const modelPaths = [
+      resolveAsset(baseUrl, "/models/blaze_face_full_range.tflite"),
+      resolveAsset(baseUrl, "/models/blaze_face_short_range.tflite"),
+    ];
+    let lastErr: unknown = null;
+    for (const modelAssetPath of modelPaths) {
+      for (const del of [this.delegate, "CPU"] as const) {
+        try {
+          this.ensureModuleFactory();
+          return await FaceDetector.createFromOptions(v, {
+            baseOptions: { modelAssetPath, delegate: del },
+            runningMode: "VIDEO",
+            minDetectionConfidence: faceConf,
+          });
+        } catch (err) {
+          lastErr = err;
+          console.warn(`FaceDetector attempt failed (${modelAssetPath}, ${del}):`, err);
+        }
+      }
     }
-    throw new Error("Failed to initialize FaceDetector");
+    throw new Error(`Failed to initialize FaceDetector: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
   }
 
   public async setConfidence(conf: number): Promise<void> {
     const clamped = Math.max(0.1, Math.min(0.95, conf));
-    if (this.handLandmarker) {
-      await this.handLandmarker.setOptions({
+    if (this.gestureRecognizer) {
+      await this.gestureRecognizer.setOptions({
         minHandDetectionConfidence: clamped,
+        minHandPresenceConfidence: clamped,
         minTrackingConfidence: clamped,
       });
     }
@@ -88,7 +136,7 @@ export class VisionEngine {
     }
   }
 
-  private prepareSource(video: HTMLVideoElement): { source: HTMLVideoElement | HTMLCanvasElement; width: number; height: number } {
+  private prepareVideoSource(video: HTMLVideoElement): { source: ImageSource; width: number; height: number } {
     const vw = video.videoWidth;
     const vh = video.videoHeight;
     if (vw <= 640 || !this.inferCanvas || !this.inferCtx) {
@@ -104,24 +152,35 @@ export class VisionEngine {
     return { source: this.inferCanvas, width: iw, height: ih };
   }
 
-  public detect(video: HTMLVideoElement, tsMs: number, forceFace: boolean): VisionOutput {
-    if (!this.handLandmarker || !video.videoWidth || !video.videoHeight) return { hands: [], faces: null };
+  public detectFrame(
+    source: ImageSource,
+    width: number,
+    height: number,
+    tsMs: number,
+    forceFace: boolean
+  ): VisionOutput {
+    if (!this.gestureRecognizer || width <= 0 || height <= 0) return { hands: [], faces: null };
     const safeTs = Math.max(this.lastTsMs + 1, Math.round(tsMs));
     this.lastTsMs = safeTs;
 
-    const { source, width: sw, height: sh } = this.prepareSource(video);
-    const hr = this.handLandmarker.detectForVideo(source, safeTs);
-    const lmList = hr.landmarks ?? [];
-    const wList = hr.worldLandmarks ?? [];
-    const handednessList = hr.handedness ?? [];
+    const gr = this.gestureRecognizer.recognizeForVideo(source, safeTs);
+    const lmList = gr.landmarks ?? [];
+    const wList = gr.worldLandmarks ?? [];
+    const handednessList = gr.handedness ?? [];
+    const gesturesList = gr.gestures ?? [];
 
     const hands: HandInput[] = lmList.map((lm, i) => {
       const cat = handednessList[i]?.[0];
+      const mlGestures: MlGestureScore[] = (gesturesList[i] ?? []).map((g) => ({
+        name: g.categoryName,
+        score: g.score,
+      }));
       return {
         landmarks: lm,
         worldLandmarks: wList[i],
         handedness: parseHandedness(cat?.categoryName ?? cat?.displayName),
         score: cat?.score,
+        mlGestures,
       };
     });
 
@@ -133,21 +192,35 @@ export class VisionEngine {
       for (const d of fr.detections ?? []) {
         const b = d.boundingBox;
         if (!b) continue;
+        const kp = d.keypoints ?? [];
+        const rightEye = kp[0] ? { x: kp[0].x, y: kp[0].y } : undefined;
+        const leftEye = kp[1] ? { x: kp[1].x, y: kp[1].y } : undefined;
+        const nose = kp[2] ? { x: kp[2].x, y: kp[2].y } : undefined;
         faces.push({
-          x: (b.originX + b.width / 2) / sw,
-          y: (b.originY + b.height / 2) / sh,
-          w: b.width / sw,
-          h: b.height / sh,
+          x: (b.originX + b.width / 2) / width,
+          y: (b.originY + b.height / 2) / height,
+          w: b.width / width,
+          h: b.height / height,
+          nose,
+          leftEye,
+          rightEye,
         });
       }
     }
+
     return { hands, faces };
   }
 
+  public detect(video: HTMLVideoElement, tsMs: number, forceFace: boolean): VisionOutput {
+    if (!video.videoWidth || !video.videoHeight) return { hands: [], faces: null };
+    const { source, width, height } = this.prepareVideoSource(video);
+    return this.detectFrame(source, width, height, tsMs, forceFace);
+  }
+
   public dispose(): void {
-    this.handLandmarker?.close();
+    this.gestureRecognizer?.close();
     this.faceDetector?.close();
-    this.handLandmarker = null;
+    this.gestureRecognizer = null;
     this.faceDetector = null;
     this.inferCanvas = null;
     this.inferCtx = null;

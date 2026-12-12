@@ -8,7 +8,7 @@ import { SceneRenderer, toScreenX } from "./core/renderer";
 import { loadSettings, saveSettings } from "./core/settings";
 import { GestureStabilizer, HandLandmarkSmoother, type StabilizedGestures } from "./core/smoothing";
 import type { BlurMode, ColorFilterMode, FingerStates, GestureFrameResult, HandInput } from "./core/types";
-import { VisionEngine } from "./core/vision";
+import { VisionClient } from "./core/visionClient";
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -124,7 +124,7 @@ document.querySelectorAll<HTMLElement>(".glossary-card[data-gesture]").forEach((
 });
 
 const settings = loadSettings();
-const vision = new VisionEngine();
+const vision = new VisionClient();
 const faceTracker = new FaceTracker();
 const landmarkSmoother = new HandLandmarkSmoother();
 const gestureStabilizer = new GestureStabilizer();
@@ -138,7 +138,7 @@ const audio = new AudioBridge((errMsg) => {
   btnMusicText.textContent = s.btnMusicPlay;
 });
 
-const VISION_MIN_GAP_MS = 45;
+const VISION_MIN_GAP_MS = 32;
 const CROWN_ANGULAR_SPEED = 2.4;
 const FILTER_CYCLE: readonly ColorFilterMode[] = ["normal", "mono", "warm", "cyber"];
 
@@ -150,7 +150,6 @@ let isCameraActive = false;
 let isCleanMode = false;
 let manualBlur = false;
 let animFrameId: number | null = null;
-let isDetecting = false;
 let nextDetectTime = 0;
 let lastFrameMs = 0;
 let lastFpsTime = 0;
@@ -414,7 +413,9 @@ function updateHudAndGlossary(isBlurActive: boolean, antiPeepActive: boolean, st
 
   const faceCount = faceTracker.getTracks().length;
   const handCount = latestHands.length;
-  const runtimeText = `${vision.delegate} · ${faceCount} ${s.runtimeFaces} · ${handCount} ${s.runtimeHands}`;
+  const modeTag = vision.mode === "worker" ? "Worker" : "Main";
+  const msTag = vision.lastInferMs > 0 ? ` · ${vision.lastInferMs}ms` : "";
+  const runtimeText = `${vision.delegate} · ${modeTag}${msTag} · ${faceCount} ${s.runtimeFaces} · ${handCount} ${s.runtimeHands}`;
   if (runtimeText !== lastRuntimeSig) {
     lastRuntimeSig = runtimeText;
     hudRuntime.textContent = runtimeText;
@@ -680,7 +681,7 @@ function stopCamera(): void {
   }
   video.srcObject = null;
   isCameraActive = false;
-  isDetecting = false;
+  vision.resetInFlight();
   latestHands = [];
   latestGestures = {
     peace: false, fingerHeart: false, twoHandHeart: false, middleFinger: false, scubacat: false,
@@ -724,42 +725,35 @@ function stopCamera(): void {
   updateFingerDiagnosticsUI();
 }
 
-function runVisionInference(now: number): void {
-  if (!vision.isReady || isDetecting || !video.videoWidth) return;
-  isDetecting = true;
-  try {
-    const forceFace = faceTracker.getTracks().length === 0;
-    const out = vision.detect(video, now, forceFace);
-    latestHands = landmarkSmoother.smooth(out.hands, now);
-    if (out.faces !== null) faceTracker.update(out.faces);
-    const ar = (video.videoWidth || 640) / Math.max(1, video.videoHeight || 480);
-    const res = evaluateGestures(latestHands, faceTracker.getTracks(), scubaWaveState, ar);
-    scubaWaveState = res.nextScubaState;
-    latestGestures = res.gestures;
-    latestStable = gestureStabilizer.update(res.gestures, now);
+vision.setOnResult((out, inferMs) => {
+  if (!isCameraActive) return;
+  const now = performance.now();
+  latestHands = landmarkSmoother.smooth(out.hands, now);
+  if (out.faces !== null) faceTracker.update(out.faces);
+  const ar = (video.videoWidth || 640) / Math.max(1, video.videoHeight || 480);
+  const res = evaluateGestures(latestHands, faceTracker.getTracks(), scubaWaveState, ar);
+  scubaWaveState = res.nextScubaState;
+  latestGestures = res.gestures;
+  latestStable = gestureStabilizer.update(res.gestures, now);
 
-    if (latestStable.okCycleTriggered) {
-      const idx = FILTER_CYCLE.indexOf(settings.colorFilter);
-      const next = FILTER_CYCLE[(idx + 1) % FILTER_CYCLE.length]!;
-      settings.colorFilter = next;
-      selectColorFilter.value = next;
-      saveSettings(settings);
-      const s = getStrings(settings.language);
-      showToast(`${s.toastFilterChanged} ${getColorFilterLabel(next, s)}`);
-    }
-
-    if (latestStable.openPalmTriggered) {
-      startPhotoCountdown();
-    }
-
-    updateFingerDiagnosticsUI();
-  } catch (err) {
-    console.warn("Detection frame skipped:", err);
-  } finally {
-    isDetecting = false;
-    nextDetectTime = performance.now() + VISION_MIN_GAP_MS;
+  if (latestStable.okCycleTriggered) {
+    const idx = FILTER_CYCLE.indexOf(settings.colorFilter);
+    const next = FILTER_CYCLE[(idx + 1) % FILTER_CYCLE.length]!;
+    settings.colorFilter = next;
+    selectColorFilter.value = next;
+    saveSettings(settings);
+    const s = getStrings(settings.language);
+    showToast(`${s.toastFilterChanged} ${getColorFilterLabel(next, s)}`);
   }
-}
+
+  if (latestStable.openPalmTriggered) {
+    startPhotoCountdown();
+  }
+
+  updateFingerDiagnosticsUI();
+  const adaptiveGap = vision.mode === "worker" ? Math.max(24, Math.min(50, Math.round(inferMs * 1.1))) : VISION_MIN_GAP_MS;
+  nextDetectTime = now + adaptiveGap;
+});
 
 function processNextFrame(now: number): void {
   if (!isCameraActive || document.hidden) return;
@@ -774,8 +768,9 @@ function processNextFrame(now: number): void {
     lastFpsTime = now;
   }
 
-  if (video.readyState >= 2 && !isDetecting && now >= nextDetectTime) {
-    runVisionInference(now);
+  if (video.readyState >= 2 && !vision.isBusy && now >= nextDetectTime) {
+    const forceFace = faceTracker.getTracks().length === 0;
+    vision.submitFrame(video, now, forceFace);
   }
 
   const faces = faceTracker.getTracks();

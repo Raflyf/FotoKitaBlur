@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeFingerHeartScore,
   createScubaWaveState,
   evaluateGestures,
   isFingerHeart,
@@ -12,6 +13,7 @@ import {
   isTwoHandHeart,
   updateScubaWaving,
 } from "../src/core/gestures";
+import { FaceTracker } from "../src/core/faceTracker";
 import type { HandInput, Landmark2D } from "../src/core/types";
 
 function makeBaseHand(): Landmark2D[] {
@@ -170,5 +172,36 @@ describe("gestures", () => {
     const { gestures, nextScubaState } = evaluateGestures([], [], st, 1);
     expect(gestures.scubacat).toBe(false);
     expect(nextScubaState.energy).toBeLessThan(10);
+  });
+
+  it("fuses MediaPipe neural scores safely with middle-finger guard and soft confidence", () => {
+    // Angled hand where neural classifier predicts Victory strongly, but index is not folded
+    const angledPeace = makeBaseHand();
+    angledPeace[6] = { x: 0.44, y: 0.55 }; angledPeace[7] = { x: 0.43, y: 0.50 }; angledPeace[8] = { x: 0.42, y: 0.46 };
+    angledPeace[10] = { x: 0.52, y: 0.50 }; angledPeace[11] = { x: 0.54, y: 0.42 }; angledPeace[12] = { x: 0.56, y: 0.34 };
+    expect(isPeace({ landmarks: angledPeace, mlGestures: [{ name: "Victory", score: 0.78 }] }, 1)).toBe(true);
+
+    // Middle finger pose must still be blocked even if ML misclassifies as Victory
+    const mid = makeBaseHand();
+    mid[10] = { x: 0.50, y: 0.50 }; mid[11] = { x: 0.50, y: 0.42 }; mid[12] = { x: 0.50, y: 0.34 };
+    expect(isPeace({ landmarks: mid, mlGestures: [{ name: "Victory", score: 0.90 }] }, 1)).toBe(false);
+
+    // Soft confidence suppresses Closed_Fist false positives
+    const heart = makeBaseHand();
+    heart[6] = { x: 0.45, y: 0.54 }; heart[7] = { x: 0.47, y: 0.49 }; heart[8] = { x: 0.51, y: 0.45 };
+    heart[3] = { x: 0.50, y: 0.55 }; heart[4] = { x: 0.45, y: 0.46 };
+    expect(computeFingerHeartScore({ landmarks: heart }, 1)).toBeGreaterThanOrEqual(0.5);
+    expect(computeFingerHeartScore({ landmarks: heart, mlGestures: [{ name: "Closed_Fist", score: 0.85 }] }, 1)).toBe(0);
+  });
+
+  it("uses actual BlazeFace nose keypoint when FaceTracker provides it", () => {
+    const tracker = new FaceTracker();
+    const tracks = tracker.update([
+      { x: 0.5, y: 0.4, w: 0.2, h: 0.25, nose: { x: 0.54, y: 0.43 }, leftEye: { x: 0.56, y: 0.37 }, rightEye: { x: 0.48, y: 0.37 } },
+    ]);
+    expect(tracks).toHaveLength(1);
+    const hand = makeBaseHand();
+    hand[8] = { x: 0.54, y: 0.44 };
+    expect(isHandAtFace(hand, tracks[0]!, 1)).toBe(true);
   });
 });

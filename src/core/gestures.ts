@@ -61,6 +61,22 @@ function minPalmFor(hand: HandInput): number {
   return has3D(hand) ? MIN_PALM_3D : MIN_PALM_2D;
 }
 
+export function getMlScore(hand: HandInput, categoryName: string): number {
+  if (!hand.mlGestures || hand.mlGestures.length === 0) return 0;
+  for (const g of hand.mlGestures) {
+    if (g.name === categoryName) return g.score;
+  }
+  return 0;
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function smoothstepDown(val: number, low: number, high: number): number {
+  return clamp01(1 - (val - low) / Math.max(1e-5, high - low));
+}
+
 export function isFingerExtended(hand: HandInput, mcp: number, pip: number, tip: number, ar = 1): boolean {
   const dTipW = getDist(hand, tip, 0, ar);
   const dPipW = getDist(hand, pip, 0, ar);
@@ -109,6 +125,17 @@ export function isMiddleFinger(hand: HandInput, ar = 1): boolean {
 export function isPeace(hand: HandInput, ar = 1): boolean {
   const palm = getDist(hand, 0, 9, ar);
   if (palm < minPalmFor(hand) || isMiddleFinger(hand, ar)) return false;
+
+  // Hybrid ML Fusion: accept MediaPipe neural Victory score when index is not folded as a middle-finger pose
+  const mlVictory = getMlScore(hand, "Victory");
+  if (
+    mlVictory >= 0.52 &&
+    !isFingerFolded(hand, 5, 6, 8, ar) &&
+    !(isFingerExtended(hand, 13, 14, 16, ar) && isFingerExtended(hand, 17, 18, 20, ar))
+  ) {
+    return true;
+  }
+
   if (!isFingerExtended(hand, 5, 6, 8, ar) || !isFingerExtended(hand, 9, 10, 12, ar)) return false;
   if (!isFingerFolded(hand, 13, 14, 16, ar) || !isFingerFolded(hand, 17, 18, 20, ar)) return false;
   const iReach = getDist(hand, 8, 0, ar);
@@ -116,9 +143,7 @@ export function isPeace(hand: HandInput, ar = 1): boolean {
   if (iReach < palm * 0.78 || mReach < palm * 0.78) return false;
   const ratio = mReach / Math.max(1e-4, iReach);
   if (ratio > 1.30 || ratio < 0.72) return false;
-  // Relaxed V-spread (>= 0.10 * palm) so tight V shapes still register
   if (getDist(hand, 8, 5, ar) < palm * 0.48 || getDist(hand, 8, 12, ar) < palm * 0.10) return false;
-  // Allow relaxed thumb; reject only widely abducted thumb (like 3-finger L+middle)
   const thumbDist = getDist(hand, 4, 0, ar);
   if (thumbDist > palm * 1.75 && isThumbExtended(hand, ar) && getDist(hand, 4, 5, ar) > palm * 0.88) return false;
   return true;
@@ -128,30 +153,34 @@ function segmentsIntersect(a: Landmark2D, b: Landmark2D, c: Landmark2D, d: Landm
   return ccw(a, b, c) !== ccw(a, b, d) && ccw(c, d, a) !== ccw(c, d, b);
 }
 
-export function isFingerHeart(hand: HandInput, ar = 1): boolean {
+export function computeFingerHeartScore(hand: HandInput, ar = 1): number {
   const palm = getDist(hand, 0, 9, ar);
-  if (palm < minPalmFor(hand)) return false;
-  if (!isFingerFolded(hand, 13, 14, 16, ar) || !isFingerFolded(hand, 17, 18, 20, ar)) return false;
+  if (palm < minPalmFor(hand)) return 0;
+
+  // Negative ML guards against conflicting clear poses
+  if (getMlScore(hand, "Closed_Fist") >= 0.75 || getMlScore(hand, "Pointing_Up") >= 0.75 || getMlScore(hand, "Victory") >= 0.65) {
+    return 0;
+  }
+  if (!isFingerFolded(hand, 13, 14, 16, ar) || !isFingerFolded(hand, 17, 18, 20, ar)) return 0;
 
   const iDist = getDist(hand, 8, 0, ar);
   const tDist = getDist(hand, 4, 0, ar);
   const mDist = getDist(hand, 12, 0, ar);
   const iReach = getDist(hand, 8, 5, ar);
-  if (iDist < palm * 0.85 || tDist < palm * 0.76 || iReach < palm * 0.42) return false;
+  if (iDist < palm * 0.85 || tDist < palm * 0.76 || iReach < palm * 0.42) return 0;
 
   const tipDist = getDist(hand, 4, 8, ar);
   const dipDist = getDist(hand, 4, 7, ar);
   const tightlyPinched = tipDist < palm * 0.45 || dipDist < palm * 0.38;
 
-  // Middle finger occlusion tolerance when viewed sideways and tightly pinched
   const middleFolded = isFingerFolded(hand, 9, 10, 12, ar);
   if (!middleFolded) {
     const middleClearlyUp = isFingerExtended(hand, 9, 10, 12, ar) && mDist > iDist * 1.04;
-    if (!tightlyPinched || middleClearlyUp) return false;
+    if (!tightlyPinched || middleClearlyUp) return 0;
   }
 
   const minRatio = tightlyPinched ? 0.94 : 1.02;
-  if (mDist > 1e-4 && iDist / mDist < minRatio) return false;
+  if (mDist > 1e-4 && iDist / mDist < minRatio) return 0;
 
   let thumbAhead = 0;
   if (has3D(hand)) {
@@ -165,15 +194,25 @@ export function isFingerHeart(hand: HandInput, ar = 1): boolean {
     const tx = (l[4]!.x - l[6]!.x) * ar, ty = l[4]!.y - l[6]!.y;
     thumbAhead = (tx * ax + ty * ay) / (palm * palm);
   }
-  if (thumbAhead < -0.40) return false;
-  if (tightlyPinched) return true;
-  if (tipDist > palm * 0.78) return false;
+  if (thumbAhead < -0.40) return 0;
+
   const l = hand.landmarks;
-  return (
+  const crossed =
     segmentsIntersect(l[3]!, l[4]!, l[6]!, l[8]!) ||
     segmentsIntersect(l[2]!, l[4]!, l[6]!, l[8]!) ||
-    segmentsIntersect(l[3]!, l[4]!, l[5]!, l[8]!)
-  );
+    segmentsIntersect(l[3]!, l[4]!, l[5]!, l[8]!);
+
+  if (!tightlyPinched && (tipDist > palm * 0.78 || !crossed)) return 0;
+
+  // Soft logistic-like score combining pinch proximity, extension balance, and crossing
+  const pinchScore = Math.max(smoothstepDown(tipDist / palm, 0.22, 0.78), smoothstepDown(dipDist / palm, 0.18, 0.60));
+  const crossBonus = crossed ? 0.22 : 0;
+  const middlePenalty = middleFolded ? 0 : 0.12;
+  return clamp01(0.55 + pinchScore * 0.35 + crossBonus - middlePenalty);
+}
+
+export function isFingerHeart(hand: HandInput, ar = 1): boolean {
+  return computeFingerHeartScore(hand, ar) >= 0.50;
 }
 
 export function isTwoHandHeart(h1: HandInput, h2: HandInput, ar = 1): Point2D | null {
@@ -184,7 +223,6 @@ export function isTwoHandHeart(h1: HandInput, h2: HandInput, ar = 1): Point2D | 
   if (getDistance2D(l1[8]!, l2[8]!, ar) < avgPalm * 0.65 && getDistance2D(l1[4]!, l2[4]!, ar) < avgPalm * 0.65) {
     const indexY = (l1[8]!.y + l2[8]!.y) / 2;
     const thumbY = (l1[4]!.y + l2[4]!.y) / 2;
-    // Wrists/palms stay separated vs flat prayer palms, and tips form a vertical heart arch
     const wristGap = getDistance2D(l1[0]!, l2[0]!, ar);
     const knuckleGap = getDistance2D(l1[5]!, l2[5]!, ar);
     const archSpan = Math.abs(indexY - thumbY);
@@ -201,7 +239,13 @@ export function isTwoHandHeart(h1: HandInput, h2: HandInput, ar = 1): Point2D | 
 export function isOpenPalm(hand: HandInput, ar = 1): boolean {
   const palm = getDist(hand, 0, 9, ar);
   if (palm < minPalmFor(hand)) return false;
+
+  const mlOpen = getMlScore(hand, "Open_Palm");
   const f = getFingerStates(hand, ar);
+  if (mlOpen >= 0.62 && f.index && f.middle && f.ring && f.pinky) {
+    return true;
+  }
+
   if (!(f.thumb && f.index && f.middle && f.ring && f.pinky)) return false;
   return (
     getDist(hand, 8, 12, ar) > palm * 0.16 &&
@@ -224,6 +268,15 @@ export function isOkSign(hand: HandInput, ar = 1): boolean {
 export function isThumbsUp(hand: HandInput, ar = 1): boolean {
   const palm = getDist(hand, 0, 9, ar);
   if (palm < minPalmFor(hand)) return false;
+  const lm = hand.landmarks;
+  const thumbUpward = lm[4]!.y < lm[2]!.y - MIN_PALM_2D && lm[4]!.y < lm[5]!.y;
+  if (!thumbUpward) return false;
+
+  const mlThumbUp = getMlScore(hand, "Thumb_Up");
+  if (mlThumbUp >= 0.58 && isFingerFolded(hand, 5, 6, 8, ar) && isFingerFolded(hand, 13, 14, 16, ar)) {
+    return true;
+  }
+
   if (!isThumbExtended(hand, ar)) return false;
   if (
     !isFingerFolded(hand, 5, 6, 8, ar) ||
@@ -233,21 +286,23 @@ export function isThumbsUp(hand: HandInput, ar = 1): boolean {
   ) {
     return false;
   }
-  const lm = hand.landmarks;
-  const thumbUpward = lm[4]!.y < lm[2]!.y - MIN_PALM_2D && lm[4]!.y < lm[5]!.y;
-  return thumbUpward && getDist(hand, 4, 8, ar) > palm * 0.42;
+  return getDist(hand, 4, 8, ar) > palm * 0.42;
 }
 
-export function isHandAtFace(landmarks: readonly Landmark2D[], face: Pick<FaceTrack, "x" | "y" | "w" | "h">, ar = 1): boolean {
+export function isHandAtFace(
+  landmarks: readonly Landmark2D[],
+  face: Pick<FaceTrack, "x" | "y" | "w" | "h" | "nose">,
+  ar = 1
+): boolean {
   if (landmarks.length < 21) return false;
-  // Target mid-lower face (nose/mouth region) with fingers/palm, avoiding chin-resting wrist hits
-  const noseCenter: Landmark2D = { x: face.x, y: face.y + face.h * 0.08 };
+  // Prefer actual BlazeFace nose keypoint when available; fallback to mid-lower face estimate
+  const noseTarget: Landmark2D = face.nose ?? { x: face.x, y: face.y + face.h * 0.08 };
   const span = Math.max(face.w * ar, face.h);
   const minD = Math.min(
-    getDistance2D(landmarks[8]!, noseCenter, ar),
-    getDistance2D(landmarks[12]!, noseCenter, ar),
-    getDistance2D(landmarks[9]!, noseCenter, ar),
-    getDistance2D(landmarks[4]!, noseCenter, ar)
+    getDistance2D(landmarks[8]!, noseTarget, ar),
+    getDistance2D(landmarks[12]!, noseTarget, ar),
+    getDistance2D(landmarks[9]!, noseTarget, ar),
+    getDistance2D(landmarks[4]!, noseTarget, ar)
   );
   return minD < span * 0.55;
 }
@@ -402,7 +457,6 @@ export function evaluateGestures(
       const waveIdx = noseIdx === 0 ? 1 : 0;
       const wh = ordered[waveIdx]!.landmarks;
       const nh = ordered[noseIdx]!.landmarks;
-      // Track palm/mid-finger midpoint so wrist-pivoted waves still generate clear strokes
       const wavePoint: Landmark2D = {
         x: (wh[9]!.x + wh[12]!.x) * 0.5,
         y: (wh[9]!.y + wh[12]!.y) * 0.5,

@@ -257,7 +257,27 @@ export class SceneRenderer {
       for (const face of faces) {
         const fx = toScreenX(face.x, w, opts.mirror);
         const fy = face.y * h;
+        let tiltRad = 0;
+        if (face.leftEye && face.rightEye) {
+          const lx = toScreenX(face.leftEye.x, w, opts.mirror);
+          const rx = toScreenX(face.rightEye.x, w, opts.mirror);
+          const ly = face.leftEye.y * h;
+          const ry = face.rightEye.y * h;
+          const leftPt = rx <= lx ? { x: rx, y: ry } : { x: lx, y: ly };
+          const rightPt = rx <= lx ? { x: lx, y: ly } : { x: rx, y: ry };
+          const dx = rightPt.x - leftPt.x;
+          if (dx > 4) {
+            tiltRad = Math.max(-0.42, Math.min(0.42, Math.atan2(rightPt.y - leftPt.y, dx)));
+          }
+        }
+        ctx.save();
+        if (Math.abs(tiltRad) > 0.02) {
+          ctx.translate(fx, fy);
+          ctx.rotate(tiltRad);
+          ctx.translate(-fx, -fy);
+        }
         particles.draw3DCrown(ctx, fx, fy, face.w * w, face.h * h, opts.crownAngle, pool);
+        ctx.restore();
       }
     }
 

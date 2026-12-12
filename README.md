@@ -2,11 +2,12 @@
 
 Aplikasi deteksi gestur tangan dan wajah secara real-time untuk perlindungan privasi layar dan efek visual interaktif. Seluruh pemrosesan visi komputer berjalan 100% secara lokal di browser atau aplikasi desktop Tauri tanpa mengirim frame kamera ke server mana pun.
 
-Versi 2.0 dibangun ulang menggunakan TypeScript, Vite, MediaPipe Tasks Vision (WASM/GPU lokal), dan Tauri v2 (Rust + `rodio` dengan pre-decode segmen di memori).
+Versi 2.0 dibangun ulang menggunakan TypeScript, Vite, MediaPipe Tasks Vision `1.4.0` (WASM/GPU lokal di Web Worker), dan Tauri v2 (Rust + `rodio` dengan pre-decode segmen di memori).
 
 ## Fitur Utama
 
-- **Pemrosesan Lokal & Akurasi Tinggi**: Menggunakan `HandLandmarker` (dengan deteksi handedness Kiri/Kanan) dan `FaceDetector` secara lokal, dilengkapi **One-Euro Filter** pada landmark serta **temporal hysteresis** (`GestureStabilizer`) di semua gestur untuk mencegah kedipan.
+- **Engine ML Lokal di Web Worker (Zero-Copy)**: Menggunakan `GestureRecognizer` (`gesture_recognizer.task`) dan `FaceDetector` (`blaze_face_full_range.tflite` untuk jangkauan dekat hingga 5 meter, dengan fallback `blaze_face_short_range.tflite`) yang berjalan di Web Worker terpisah lewat transfer `ImageBitmap` + `OffscreenCanvas`, menjaga rendering kanvas tetap halus 60 FPS tanpa memblokir UI thread.
+- **Hybrid ML Fusion & Akurasi Tinggi**: Menggabungkan skor neural classifier MediaPipe (`Victory`, `Thumb_Up`, `Open_Palm`, `Closed_Fist`, `Pointing_Up`) dengan soft-score 3D `worldLandmarks`, **One-Euro Filter**, deteksi handedness Kiri/Kanan, keypoint wajah (hidung & mata untuk akurasi Scuba Cat dan kemiringan mahkota 3D), serta **temporal hysteresis** (`GestureStabilizer`) di semua gestur.
 - **Mode Blur Fleksibel & Anti-Intip**:
   - **Layar Penuh** (`full`): Blur offscreen multi-pass berbiaya konstan tanpa edge bleeding dan tanpa mengaburkan partikel/kerangka tangan.
   - **Wajah Saja** (`face`): Memblur hanya bounding box wajah yang terlacak (fallback otomatis ke layar penuh jika wajah hilang agar privasi tetap aman).
@@ -120,7 +121,10 @@ src/
     settings.ts             Persistensi pengaturan pengguna di localStorage dengan validasi batas aman
     smoothing.ts            One-Euro Filter landmark tangan & GestureStabilizer hysteresis
     types.ts                Definisi tipe TypeScript untuk landmark, gestur, filter, dan konfigurasi
-    vision.ts               Wrapper MediaPipe HandLandmarker (handedness) & FaceDetector (GPU/CPU + timestamp monotonik)
+    vision.ts               Wrapper MediaPipe 1.4.0 GestureRecognizer + FaceDetector (Full-Range + keypoints)
+    visionClient.ts         Orkestrator Web Worker (ImageBitmap zero-copy) dengan fallback otomatis ke main thread
+  workers/
+    vision.worker.ts        Web Worker khusus untuk inferensi MediaPipe off-thread
   ui/
     styles.css              Stylesheet 2-kolom responsif, WCAG AA contrast, focus-visible, dan reduced-motion
 src-tauri/
@@ -130,7 +134,7 @@ src-tauri/
   src/lib.rs                Thread audio rodio dengan pre-decode cache, pemulihan device, dan kontrol volume
 public/
   cat-scuba.gif             Overlay animasi Scuba Cat
-  models/                   Model MediaPipe lokal (hand_landmarker.task, blaze_face_short_range.tflite)
+  models/                   Model lokal (gesture_recognizer.task, blaze_face_full_range.tflite, blaze_face_short_range.tflite)
   media/                    Direktori file audio lokal (MP3 di-gitignore)
   wasm/                     Runtime WASM MediaPipe hasil sync-wasm (di-gitignore)
 tests/
@@ -141,6 +145,6 @@ tests/
 ## Teknologi
 
 - TypeScript 5.8, Vite 6, Vitest 3
-- `@mediapipe/tasks-vision` (HandLandmarker & FaceDetector)
+- `@mediapipe/tasks-vision` 1.4.0 (`GestureRecognizer` & `FaceDetector` + Web Worker `OffscreenCanvas`)
 - Tauri v2 (`@tauri-apps/api`, `@tauri-apps/cli`)
 - Rust + `rodio` 0.20 (pre-decoded `SamplesBuffer` loop dan kontrol volume di thread terpisah)

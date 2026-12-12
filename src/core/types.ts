@@ -20,6 +20,9 @@ export interface RawFaceBox {
   y: number;
   w: number;
   h: number;
+  nose?: Point2D;
+  leftEye?: Point2D;
+  rightEye?: Point2D;
 }
 
 export interface FaceTrack extends RawFaceBox {
@@ -32,6 +35,11 @@ export type BlurMode = "full" | "face" | "pixelate";
 export type ColorFilterMode = "normal" | "mono" | "warm" | "cyber";
 export type CrownMode = "none" | "love" | "cheeky";
 export type Language = "id" | "en";
+
+export interface MlGestureScore {
+  name: string;
+  score: number;
+}
 
 export interface FingerStates {
   thumb: boolean;
@@ -72,6 +80,7 @@ export interface HandInput {
   worldLandmarks?: readonly Landmark3D[];
   handedness?: Handedness;
   score?: number;
+  mlGestures?: readonly MlGestureScore[];
 }
 
 export interface AppSettings {
