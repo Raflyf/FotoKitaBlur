@@ -34,11 +34,7 @@ scope.onmessage = async (ev: MessageEvent<WorkerInMsg>) => {
   }
 
   if (msg.type === "setConfidence") {
-    try {
-      await engine.setConfidence(msg.conf);
-    } catch {
-      /* ignore option error */
-    }
+    engine.setConfidence(msg.conf);
     return;
   }
 

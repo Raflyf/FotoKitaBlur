@@ -729,7 +729,7 @@ function stopCamera(): void {
   updateFingerDiagnosticsUI();
 }
 
-vision.setOnResult((out) => {
+vision.setOnResult((out, inferMs) => {
   if (!isCameraActive) return;
   const now = performance.now();
   latestHands = landmarkSmoother.smooth(out.hands, now);
@@ -756,8 +756,9 @@ vision.setOnResult((out) => {
   }
 
   updateFingerDiagnosticsUI();
-  // In Worker mode, zero artificial sleep keeps skeleton responsive as soon as worker finishes
-  nextDetectTime = now + (vision.mode === "worker" ? 6 : VISION_MIN_GAP_MS);
+  // Leave brief GPU compositor headroom so main-thread rendering stays responsive
+  const adaptiveGap = vision.mode === "worker" ? Math.max(16, Math.min(36, Math.round(inferMs * 0.35))) : VISION_MIN_GAP_MS;
+  nextDetectTime = now + adaptiveGap;
 });
 
 function processNextFrame(now: number): void {
@@ -774,8 +775,7 @@ function processNextFrame(now: number): void {
   }
 
   if (video.readyState >= 2 && !vision.isBusy && now >= nextDetectTime) {
-    const forceFace = faceTracker.getTracks().length === 0;
-    vision.submitFrame(video, now, forceFace);
+    vision.submitFrame(video, now, false);
   }
 
   const faces = faceTracker.getTracks();
@@ -952,12 +952,13 @@ blurInput.addEventListener("input", () => {
 confInput.addEventListener("input", () => {
   settings.confidencePct = Number.parseInt(confInput.value, 10) || 50;
   confLabel.textContent = `${settings.confidencePct}%`;
+  if (vision.isReady) vision.setConfidence(settings.confidencePct / 100);
 });
 
 confInput.addEventListener("change", () => {
   settings.confidencePct = Number.parseInt(confInput.value, 10) || 50;
   saveSettings(settings);
-  if (vision.isReady) void vision.setConfidence(settings.confidencePct / 100);
+  if (vision.isReady) vision.setConfidence(settings.confidencePct / 100);
 });
 
 volumeInput.addEventListener("input", () => {

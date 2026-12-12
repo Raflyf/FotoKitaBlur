@@ -126,11 +126,11 @@ export class VisionClient {
     }
   }
 
-  public async setConfidence(conf: number): Promise<void> {
+  public setConfidence(conf: number): void {
     if (this.worker) {
       this.worker.postMessage({ type: "setConfidence", conf });
     } else if (this.mainEngine) {
-      await this.mainEngine.setConfidence(conf);
+      this.mainEngine.setConfidence(conf);
     }
   }
 

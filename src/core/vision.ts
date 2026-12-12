@@ -27,6 +27,7 @@ export class VisionEngine {
   private faceCounter = 0;
   private lastTsMs = 0;
   private ready = false;
+  private minConf = 0.5;
   private readonly faceStride = 5;
   private inferCanvas: HTMLCanvasElement | null = null;
   private inferCtx: CanvasRenderingContext2D | null = null;
@@ -48,6 +49,7 @@ export class VisionEngine {
   ): Promise<void> {
     const baseUrl = opts?.baseUrl ?? "";
     const useModule = opts?.useModule ?? false;
+    this.minConf = Math.max(0.1, Math.min(0.95, conf));
 
     onStatus?.("Memuat MediaPipe WASM lokal...");
     const vision = await FilesetResolver.forVisionTasks(resolveAsset(baseUrl, "/wasm"), useModule);
@@ -57,8 +59,8 @@ export class VisionEngine {
       this.cachedModuleFactory = mod.default ?? (globalThis as Record<string, unknown>).ModuleFactory ?? null;
     }
     onStatus?.("Memuat Gesture Recognizer & Face Detector...");
-    this.gestureRecognizer = await this.makeGestureRecognizer(vision, conf, baseUrl);
-    this.faceDetector = await this.makeFaceDetector(vision, conf, baseUrl);
+    this.gestureRecognizer = await this.makeGestureRecognizer(vision, baseUrl);
+    this.faceDetector = await this.makeFaceDetector(vision, baseUrl);
 
     if (typeof document !== "undefined") {
       this.inferCanvas = document.createElement("canvas");
@@ -69,7 +71,6 @@ export class VisionEngine {
 
   private async makeGestureRecognizer(
     v: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>,
-    conf: number,
     baseUrl: string
   ): Promise<GestureRecognizer> {
     const modelPath = resolveAsset(baseUrl, "/models/gesture_recognizer.task");
@@ -77,13 +78,14 @@ export class VisionEngine {
       try {
         this.ensureModuleFactory();
         this.delegate = del;
+        // Keep internal MediaPipe thresholds stable so tracking never resets into full-frame palm scans
         return await GestureRecognizer.createFromOptions(v, {
           baseOptions: { modelAssetPath: modelPath, delegate: del },
           runningMode: "VIDEO",
           numHands: 2,
-          minHandDetectionConfidence: conf,
-          minHandPresenceConfidence: conf,
-          minTrackingConfidence: conf,
+          minHandDetectionConfidence: 0.35,
+          minHandPresenceConfidence: 0.35,
+          minTrackingConfidence: 0.35,
           cannedGesturesClassifierOptions: { scoreThreshold: 0.25 },
         });
       } catch { /* fallback to CPU */ }
@@ -93,10 +95,8 @@ export class VisionEngine {
 
   private async makeFaceDetector(
     v: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>,
-    conf: number,
     baseUrl: string
   ): Promise<FaceDetector> {
-    const faceConf = Math.max(0.25, Math.min(0.9, conf * 0.9));
     const modelPaths = [
       resolveAsset(baseUrl, "/models/blaze_face_full_range.tflite"),
       resolveAsset(baseUrl, "/models/blaze_face_short_range.tflite"),
@@ -109,7 +109,7 @@ export class VisionEngine {
           return await FaceDetector.createFromOptions(v, {
             baseOptions: { modelAssetPath, delegate: del },
             runningMode: "VIDEO",
-            minDetectionConfidence: faceConf,
+            minDetectionConfidence: 0.35,
           });
         } catch (err) {
           lastErr = err;
@@ -120,30 +120,19 @@ export class VisionEngine {
     throw new Error(`Failed to initialize FaceDetector: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
   }
 
-  public async setConfidence(conf: number): Promise<void> {
-    const clamped = Math.max(0.1, Math.min(0.95, conf));
-    if (this.gestureRecognizer) {
-      await this.gestureRecognizer.setOptions({
-        minHandDetectionConfidence: clamped,
-        minHandPresenceConfidence: clamped,
-        minTrackingConfidence: clamped,
-      });
-    }
-    if (this.faceDetector) {
-      await this.faceDetector.setOptions({
-        minDetectionConfidence: Math.max(0.25, Math.min(0.9, clamped * 0.9)),
-      });
-    }
+  // Update output filtering in JS only; calling MediaPipe setOptions() rebuilds the C++ graph and stalls GPU
+  public setConfidence(conf: number): void {
+    this.minConf = Math.max(0.1, Math.min(0.95, conf));
   }
 
   private prepareVideoSource(video: HTMLVideoElement): { source: ImageSource; width: number; height: number } {
     const vw = video.videoWidth;
     const vh = video.videoHeight;
-    if (vw <= 640 || !this.inferCanvas || !this.inferCtx) {
+    if (vw <= 448 || !this.inferCanvas || !this.inferCtx) {
       return { source: video, width: vw, height: vh };
     }
-    const iw = 640;
-    const ih = Math.max(1, Math.round((vh * 640) / vw));
+    const iw = 448;
+    const ih = Math.max(1, Math.round((vh * 448) / vw));
     if (this.inferCanvas.width !== iw || this.inferCanvas.height !== ih) {
       this.inferCanvas.width = iw;
       this.inferCanvas.height = ih;
@@ -163,26 +152,33 @@ export class VisionEngine {
     const safeTs = Math.max(this.lastTsMs + 1, Math.round(tsMs));
     this.lastTsMs = safeTs;
 
+    const handFilter = Math.min(0.85, this.minConf * 0.9);
+    const faceFilter = Math.min(0.75, Math.max(0.35, this.minConf * 0.8));
+
     const gr = this.gestureRecognizer.recognizeForVideo(source, safeTs);
     const lmList = gr.landmarks ?? [];
     const wList = gr.worldLandmarks ?? [];
     const handednessList = gr.handedness ?? [];
     const gesturesList = gr.gestures ?? [];
 
-    const hands: HandInput[] = lmList.map((lm, i) => {
+    const hands: HandInput[] = [];
+    for (let i = 0; i < lmList.length; i++) {
+      const lm = lmList[i]!;
       const cat = handednessList[i]?.[0];
+      const hScore = cat?.score ?? 1;
+      if (hScore < handFilter) continue;
       const mlGestures: MlGestureScore[] = (gesturesList[i] ?? []).map((g) => ({
         name: g.categoryName,
         score: g.score,
       }));
-      return {
+      hands.push({
         landmarks: lm,
         worldLandmarks: wList[i],
         handedness: parseHandedness(cat?.categoryName ?? cat?.displayName),
         score: cat?.score,
         mlGestures,
-      };
-    });
+      });
+    }
 
     let faces: RawFaceBox[] | null = null;
     this.faceCounter++;
@@ -190,6 +186,8 @@ export class VisionEngine {
       const fr = this.faceDetector.detectForVideo(source, safeTs);
       faces = [];
       for (const d of fr.detections ?? []) {
+        const score = d.categories?.[0]?.score ?? 1;
+        if (score < faceFilter) continue;
         const b = d.boundingBox;
         if (!b) continue;
         const kp = d.keypoints ?? [];
