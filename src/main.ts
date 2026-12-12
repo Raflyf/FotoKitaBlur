@@ -783,57 +783,37 @@ function processNextFrame(now: number): void {
   const isBlurActive = manualBlur || latestStable.peace || antiPeepActive;
 
   const w = canvas.width, h = canvas.height;
-  if (latestGestures.heartSpawns.length > 0) {
-    if (now - lastHeartParticleTime >= 70) {
-      lastHeartParticleTime = now;
-      for (const pt of latestGestures.heartSpawns) {
-        const sx = toScreenX(pt.x, w, settings.mirrorVideo);
-        const sy = pt.y * h;
-        for (let k = 0; k < 3; k++) {
-          if (particles.count < 78) {
-            particles.spawn(sx + (Math.random() - 0.5) * 44, sy + (Math.random() - 0.5) * 24, HEART_EMOJIS);
-          }
+  const spawnBurst = (
+    points: readonly { x: number; y: number }[],
+    pool: readonly string[],
+    lastTime: number,
+    gapMs: number
+  ): number => {
+    if (points.length === 0 || now - lastTime < gapMs) return lastTime;
+    for (const pt of points) {
+      const sx = toScreenX(pt.x, w, settings.mirrorVideo);
+      const sy = pt.y * h;
+      for (let k = 0; k < 2; k++) {
+        if (particles.count < 36) {
+          particles.spawn(sx + (Math.random() - 0.5) * 32, sy + (Math.random() - 0.5) * 18, pool);
         }
       }
     }
-    latestGestures.heartSpawns = [];
-  }
+    return now;
+  };
 
-  if (latestGestures.cheekySpawns.length > 0) {
-    if (now - lastCheekyParticleTime >= 70) {
-      lastCheekyParticleTime = now;
-      for (const pt of latestGestures.cheekySpawns) {
-        const sx = toScreenX(pt.x, w, settings.mirrorVideo);
-        const sy = pt.y * h;
-        for (let k = 0; k < 3; k++) {
-          if (particles.count < 78) {
-            particles.spawn(sx + (Math.random() - 0.5) * 44, sy + (Math.random() - 0.5) * 24, CHEEKY_EMOJIS);
-          }
-        }
-      }
-    }
-    latestGestures.cheekySpawns = [];
-  }
+  lastHeartParticleTime = spawnBurst(latestGestures.heartSpawns, HEART_EMOJIS, lastHeartParticleTime, 95);
+  latestGestures.heartSpawns = [];
 
-  if (latestGestures.thumbsUpSpawns.length > 0) {
-    if (now - lastThumbsParticleTime >= 75) {
-      lastThumbsParticleTime = now;
-      for (const pt of latestGestures.thumbsUpSpawns) {
-        const sx = toScreenX(pt.x, w, settings.mirrorVideo);
-        const sy = pt.y * h;
-        for (let k = 0; k < 3; k++) {
-          if (particles.count < 78) {
-            particles.spawn(sx + (Math.random() - 0.5) * 44, sy + (Math.random() - 0.5) * 24, THUMBS_UP_EMOJIS);
-          }
-        }
-      }
-    }
-    latestGestures.thumbsUpSpawns = [];
-  }
+  lastCheekyParticleTime = spawnBurst(latestGestures.cheekySpawns, CHEEKY_EMOJIS, lastCheekyParticleTime, 95);
+  latestGestures.cheekySpawns = [];
+
+  lastThumbsParticleTime = spawnBurst(latestGestures.thumbsUpSpawns, THUMBS_UP_EMOJIS, lastThumbsParticleTime, 100);
+  latestGestures.thumbsUpSpawns = [];
 
   if (settings.crownMode !== "none" && faces.length > 0) {
     crownAngle += CROWN_ANGULAR_SPEED * (dtMs / 1000);
-    if (Math.random() < 0.14 && particles.count < 65) {
+    if (Math.random() < 0.07 && particles.count < 28) {
       particles.spawn(
         Math.random() * w,
         Math.random() * h * 0.72,
