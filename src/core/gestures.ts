@@ -297,19 +297,19 @@ export function isThumbsUp(hand: HandInput, ar = 1): boolean {
 export function isHandAtFace(
   landmarks: readonly Landmark2D[],
   face: Pick<FaceTrack, "x" | "y" | "w" | "h" | "nose">,
-  ar = 1
+  _ar = 1
 ): boolean {
   if (landmarks.length < 21) return false;
-  // Prefer actual BlazeFace nose keypoint when available; fallback to mid-lower face estimate
+  // Require thumb/index/middle fingertips to actually sit inside the tight nose bounding region
   const noseTarget: Landmark2D = face.nose ?? { x: face.x, y: face.y + face.h * 0.08 };
-  const span = Math.max(face.w * ar, face.h);
-  const minD = Math.min(
-    getDistance2D(landmarks[8]!, noseTarget, ar),
-    getDistance2D(landmarks[12]!, noseTarget, ar),
-    getDistance2D(landmarks[9]!, noseTarget, ar),
-    getDistance2D(landmarks[4]!, noseTarget, ar)
-  );
-  return minD < span * 0.55;
+  const rx = Math.max(0.025, face.w * 0.25);
+  const ry = Math.max(0.025, face.h * 0.22);
+  for (const idx of [4, 8, 12, 6] as const) {
+    const pt = landmarks[idx]!;
+    const normDist = Math.hypot((pt.x - noseTarget.x) / rx, (pt.y - noseTarget.y) / ry);
+    if (normDist <= 1.0) return true;
+  }
+  return false;
 }
 
 export function createScubaWaveState(): ScubaWaveState {
@@ -471,10 +471,10 @@ export function evaluateGestures(
       nextScubaState = res.state;
       if (res.isWaving) gestures.scubacat = true;
     } else {
-      nextScubaState = decayScubaWaveState(scubaState, 2.0);
+      nextScubaState = decayScubaWaveState(scubaState, 8.0);
     }
   } else {
-    nextScubaState = decayScubaWaveState(scubaState, 2.0);
+    nextScubaState = decayScubaWaveState(scubaState, 8.0);
   }
 
   return { gestures, nextScubaState };

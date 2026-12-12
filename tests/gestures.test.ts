@@ -145,14 +145,21 @@ describe("gestures", () => {
     expect(isPeace({ landmarks: thumb }, 1)).toBe(false);
   });
 
-  it("matches nose zone specifically for scuba cat and ignores forehead/far wrist", () => {
+  it("matches nose zone specifically for scuba cat and ignores raised hand beside cheek/far wrist", () => {
     const face = { x: 0.5, y: 0.4, w: 0.2, h: 0.25 };
     const noseHand = makeBaseHand();
     noseHand[8] = { x: 0.5, y: 0.42 };
     expect(isHandAtFace(noseHand, face, 1)).toBe(true);
 
+    // Hand raised beside cheek/ear (not holding nose) must NOT match
+    const besideCheek = makeBaseHand();
+    besideCheek[4] = { x: 0.60, y: 0.42 };
+    besideCheek[6] = { x: 0.61, y: 0.41 };
+    besideCheek[8] = { x: 0.62, y: 0.40 };
+    besideCheek[12] = { x: 0.64, y: 0.42 };
+    expect(isHandAtFace(besideCheek, face, 1)).toBe(false);
+
     const farChin = makeBaseHand();
-    // Only wrist is somewhat below face, fingertips far away
     farChin[0] = { x: 0.5, y: 0.58 };
     farChin[4] = { x: 0.68, y: 0.62 };
     farChin[8] = { x: 0.70, y: 0.62 };

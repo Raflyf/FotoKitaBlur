@@ -193,7 +193,7 @@ export interface StabilizedGestures {
 // Time-based hysteresis in milliseconds so behavior stays identical across slow/fast inference FPS
 const HOLD_DURATION_MS = {
   peace: 280,
-  scubacat: 550,
+  scubacat: 350,
   fingerHeart: 160,
   twoHandHeart: 160,
   middleFinger: 160,
@@ -204,7 +204,7 @@ const HOLD_DURATION_MS = {
 
 const CONFIRM_FRAMES: Record<keyof typeof HOLD_DURATION_MS, number> = {
   peace: 1,
-  scubacat: 1,
+  scubacat: 2,
   fingerHeart: 2,
   twoHandHeart: 2,
   middleFinger: 2,
